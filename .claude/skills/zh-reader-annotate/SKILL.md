@@ -91,7 +91,7 @@ Finish with a short report that contains:
 - the three output paths (`json`, `source`, `report`)
 - the sentence count and the chunk count
 - the chunks that fell back to local annotation (`chunksFallbackToLocal`), or "none"
-- the counts by definition source (`definitionSources`: dictionary, contextual, glossary, unknown)
+- the counts by definition source (`definitionSources`: dictionary, contextual, glossary, unknown); a word used with more than one source counts under each
 - every identified referent (`identifiedReferents`) first, since these name real people, then every other contextual gloss with its basis (`contextualGlosses`) and every unknown word (`unknownDefinitions`), for the user to review; the full evidence notes are in the report file
 - the words missing from HSK (`unmatchedHskWords`); list them, truncating to about 30 with a total count if longer
 - with a domain glossary: its path, the matched terms (`glossaryTerms`), the rows added in this run, and gaps still `unknown` that could be added

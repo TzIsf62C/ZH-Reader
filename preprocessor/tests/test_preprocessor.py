@@ -866,8 +866,13 @@ class DictionaryGapTests(unittest.TestCase):
         self.assertEqual(words["滤水器"]["defSource"], "contextual")
         self.assertEqual(words["滤水器"]["basis"], FILTER_BASIS)
         tokens = [t for p in data["paragraphs"] for s in p["sentences"] for t in s["tokens"]]
-        self.assertTrue(all("defSource" not in t and "basis" not in t for t in tokens))
-        self.assertEqual({t["def"] for t in tokens if t.get("k") == "滤水器"}, {"water filter"})
+        # Each word token carries the source of its own gloss.
+        self.assertTrue(all("defSource" in t for t in tokens if not t.get("p")))
+        filters = [t for t in tokens if t.get("k") == "滤水器"]
+        self.assertEqual({(t["def"], t["defSource"]) for t in filters}, {("water filter", "contextual")})
+        self.assertTrue(all(t["basis"] == FILTER_BASIS for t in filters))
+        self.assertEqual({t["defSource"] for t in tokens if t.get("k") == "厨房"}, {"dictionary"})
+        self.assertEqual({t["defSource"] for t in tokens if t.get("k") == "叽萌"}, {"unknown"})
 
         report = json.loads(Path(assembled["report"]).read_text("utf-8"))
         self.assertEqual(report["definitionSources"],
@@ -1031,6 +1036,19 @@ class GlossaryTests(unittest.TestCase):
                                                       "note": "她发现"}})
         self.assertIn('"defSource": "glossary"', " ".join(contextual))
 
+    def test_override_missing_from_cedict_is_sent_straight_to_glossary(self):
+        # Without a CC-CEDICT entry there is no dictionary sense to keep, so the first error
+        # already names the glossary instead of suggesting unknown or contextual.
+        override = self.write("雪莉\toverride\tx\tShirley Station\tnote\tderived\n", "o.tsv")
+        _, errors = self.check("雪莉", {"def": "Shirley Station"}, Glossary([override]))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('"defSource": "glossary"', errors[0])
+
+    def test_loader_accepts_a_byte_order_mark(self):
+        bom = self.fixture.root / "bom.tsv"
+        bom.write_text("\ufeff" + self.path.read_text("utf-8"), encoding="utf-8")
+        self.assertEqual(set(Glossary([bom]).rows), {"叽萌", "水槽"})
+
     # --- prepare (G1), assemble and report (G5, G6) ---------------------------------------
 
     def prepare(self, **kwargs):
@@ -1043,6 +1061,11 @@ class GlossaryTests(unittest.TestCase):
         manifest = json.loads((work_dir / skill.MANIFEST).read_text("utf-8"))
         self.assertEqual(manifest["glossaries"], [str(self.path.resolve())])
         self.assertTrue(self.prepare(glossaries=[self.path])["resumed"])
+        other = self.write("雪莉\tterm\tx\tShirley\tnote\tderived\n", "names.tsv")
+        work_dir = Path(self.prepare(glossaries=[self.path, other],
+                                     work_root=self.fixture.root / "work2")["workDir"])
+        resumed = self.prepare(glossaries=[other, self.path], work_root=self.fixture.root / "work2")
+        self.assertTrue(resumed["resumed"])  # the same glossaries in another order
         with self.assertRaises(skill.SkillError):
             self.prepare()
         with self.assertRaises(skill.SkillError):
@@ -1083,14 +1106,20 @@ class GlossaryTests(unittest.TestCase):
         self.assertEqual(validate_text_file(data), [])
         if shutil.which("node"):
             self.assertTrue(reader_validation(data)["ok"])
-        for key, source in (("叽萌", "https://example.org/wiki/Jimeng"), ("水槽", "derived")):
-            entry = data["words"][key]
-            self.assertEqual(entry["defSource"], "glossary")
-            self.assertEqual(entry["def"], skill.UNAVAILABLE)
-            self.assertEqual(entry["glossary"], {"file": "test-domain.tsv", "source": source})
-            self.assertNotIn("basis", entry)
+        # A missing word's entry is glossary; an override of a CC-CEDICT word keeps its
+        # dictionary entry, and the glossary source lives on the tokens.
+        jimeng = data["words"]["叽萌"]
+        self.assertEqual((jimeng["defSource"], jimeng["def"]), ("glossary", skill.UNAVAILABLE))
+        self.assertEqual(jimeng["glossary"],
+                         {"file": "test-domain.tsv", "source": "https://example.org/wiki/Jimeng"})
+        sink = data["words"]["水槽"]
+        self.assertEqual((sink["defSource"], sink["def"]), ("dictionary", "sink"))
+        self.assertNotIn("glossary", sink)
         tokens = [t for p in data["paragraphs"] for s in p["sentences"] for t in s["tokens"]]
-        self.assertTrue(all("glossary" not in t and "defSource" not in t for t in tokens))
+        for key, source in (("叽萌", "https://example.org/wiki/Jimeng"), ("水槽", "derived")):
+            for token in (t for t in tokens if t.get("k") == key):
+                self.assertEqual(token["defSource"], "glossary")
+                self.assertEqual(token["glossary"], {"file": "test-domain.tsv", "source": source})
         self.assertEqual({t["def"] for t in tokens if t.get("k") == "叽萌"}, {"Jimeng Charm"})
         report = json.loads(Path(assembled["report"]).read_text("utf-8"))
         terms = {item["word"]: item for item in report["glossaryTerms"]}
@@ -1237,3 +1266,82 @@ class TraditionalKeyTests(unittest.TestCase):
     def test_word_entry_prefers_a_common_word_unless_the_text_reads_a_name(self):
         self.assertEqual(self.lexicon.word_entry("张")["py"], "zhāng")
         self.assertEqual(self.lexicon.word_entry("张", "Zhāng")["def"], "surname Zhang")
+
+
+class MixedSourceTests(unittest.TestCase):
+    """One word glossed from different sources in different sentences keeps each source."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+        self.lexicon = Lexicon(FIXTURES / "dictionary-gaps-cedict.txt", self.fixture.hsk)
+        self.marker = {"file": "test-domain.tsv", "source": "derived"}
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def record(self, source, definition, sentence_id, **evidence):
+        return {"t": "水槽", "def": definition, "source": source, "basis": evidence.get("basis"),
+                "glossary": evidence.get("glossary"), "sentenceId": sentence_id}
+
+    def test_override_used_in_both_senses_keeps_the_dictionary_entry(self):
+        words = {"水槽": self.lexicon.word_entry("水槽")}
+        records = {"水槽": [
+            self.record("glossary", "Sink Station", "p0s0", glossary=self.marker),
+            self.record("dictionary", "sink", "p1s0"),
+        ]}
+        report = skill._apply_provenance(words, self.lexicon, records)
+        self.assertEqual((words["水槽"]["defSource"], words["水槽"]["def"]), ("dictionary", "sink"))
+        self.assertNotIn("glossary", words["水槽"])
+        self.assertEqual(report["definitionSources"],
+                         {"dictionary": 1, "contextual": 0, "glossary": 1, "unknown": 0})
+        self.assertEqual([item["sentenceIds"] for item in report["glossaryTerms"]], [["p0s0"]])
+
+    def test_missing_word_lists_contextual_glosses_even_when_also_glossed(self):
+        # A glossary row added partway through a run: earlier chunks stay contextual.
+        words = {"叽萌": self.lexicon.word_entry("叽萌")}
+        basis = {"kind": "sentence_context", "note": "朋友笑着说"}
+        records = {"叽萌": [
+            {**self.record("contextual", "cute (slang)", "p0s0", basis=basis), "t": "叽萌"},
+            {**self.record("glossary", "Jimeng Charm", "p3s0", glossary=self.marker), "t": "叽萌"},
+            {**self.record("unknown", skill.UNAVAILABLE, "p5s0"), "t": "叽萌"},
+        ]}
+        report = skill._apply_provenance(words, self.lexicon, records)
+        self.assertEqual(words["叽萌"]["defSource"], "glossary")
+        self.assertEqual(words["叽萌"]["def"], skill.UNAVAILABLE)
+        self.assertEqual([item["sentenceIds"] for item in report["contextualGlosses"]], [["p0s0"]])
+        self.assertEqual([item["sentenceIds"] for item in report["glossaryTerms"]], [["p3s0"]])
+        self.assertEqual(report["unknownDefinitions"], [{"word": "叽萌", "sentenceIds": ["p5s0"]}])
+
+    def test_schema_checks_token_provenance(self):
+        def document(tokens, entry_source="dictionary", entry_def="sink"):
+            return {
+                "schemaVersion": 1, "textId": "t", "title": "t", "script": "simp",
+                "createdAt": "2026-01-01",
+                "stats": {"wordCount": len(tokens), "uniqueWords": 1, "hskCoverage": {}},
+                "paragraphs": [{"sentences": [{"id": "p0s0", "translation": "", "tokens": tokens}]}],
+                "words": {"水槽": {"simp": "水槽", "trad": "水槽", "py": "x", "def": entry_def,
+                                  "countInText": len(tokens), "hsk": None,
+                                  "defSource": entry_source}},
+            }
+        token = {"t": "水槽", "k": "水槽", "py": "x", "src": "claude"}
+        glossary = {**token, "def": "Sink Station", "defSource": "glossary", "glossary": self.marker}
+        dictionary = {**token, "def": "sink", "defSource": "dictionary"}
+        self.assertEqual(validate_text_file(document([glossary, dictionary])), [])
+        cases = {
+            "glossary without marker": {**glossary, "glossary": None},
+            "marker on dictionary": {**dictionary, "glossary": self.marker},
+            "contextual without basis": {**token, "def": "sink", "defSource": "contextual"},
+            "unknown with a gloss": {**token, "def": "sink", "defSource": "unknown"},
+            "glossary without a gloss": {**glossary, "def": skill.UNAVAILABLE},
+            "bad source": {**token, "def": "sink", "defSource": "guess"},
+            "unhashable source": {**token, "def": "sink", "defSource": ["glossary"]},
+            "basis without source": {**token, "def": "sink",
+                                     "basis": {"kind": "components", "note": "水"}},
+        }
+        for name, bad in cases.items():
+            with self.subTest(name):
+                self.assertTrue(validate_text_file(document([bad])))
+        # A dictionary gloss needs a dictionary entry to show beside it.
+        mismatch = document([{**dictionary}], "glossary", skill.UNAVAILABLE)
+        mismatch["words"]["水槽"]["glossary"] = self.marker
+        self.assertTrue(validate_text_file(mismatch))

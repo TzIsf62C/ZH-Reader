@@ -4,7 +4,7 @@ export type ScriptKind = 'simp' | 'trad' | 'mixed'
 export type TokenSource = 'claude' | 'local'
 export type HskLevel = string | null
 
-export interface Token {
+export interface Token extends DefProvenance {
   /** Text exactly as it appears in the source. */
   t: string
   /** Canonical simplified key (word tokens only). */
@@ -46,7 +46,11 @@ export interface GlossaryRef {
   source: string
 }
 
-/** Optional definition provenance, shared by word entries and saved vocab. */
+/**
+ * Optional definition provenance, shared by word tokens, word entries and saved vocab. A word
+ * token's provenance describes its own gloss (occurrences of one word can come from different
+ * sources); the word entry's describes its def, and is the fallback for tokens without one.
+ */
 export interface DefProvenance {
   defSource?: DefSource
   /** Contextual entries only. */
@@ -59,7 +63,7 @@ export interface WordEntry extends DefProvenance {
   simp: string
   trad: string
   py: string
-  /** The dictionary definition; "[definition unavailable]" for contextual, glossary and unknown words. */
+  /** The dictionary definition; "[definition unavailable]" for words missing from the dictionary. */
   def: string
   countInText: number
   hsk: HskLevel

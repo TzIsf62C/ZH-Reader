@@ -43,7 +43,7 @@ def load_rows(path: Path) -> list[GlossaryRow]:
     """Parse and check one glossary file. Raises GlossaryError naming the file and line."""
     path = path.expanduser()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")  # spreadsheet apps may add a BOM
     except FileNotFoundError:
         raise GlossaryError(f"Glossary {path} does not exist.") from None
     except UnicodeDecodeError:

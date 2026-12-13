@@ -49,6 +49,7 @@ export function validateTextFile(raw: unknown): ValidationResult {
           if (typeof tok.k !== 'string' || !isObj(words[tok.k])) {
             return { ok: false, error: `Token "${tok.t}" in ${sent.id} has no entry in words.` }
           }
+          sanitizeProvenance(tok)
         }
       }
     }
@@ -71,11 +72,12 @@ export function validateTextFile(raw: unknown): ValidationResult {
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
 /**
- * Definition provenance is optional display metadata, so it never fails an import. Fields that
+ * Definition provenance (on word tokens and word entries) is optional display metadata, so it
+ * never fails an import. Fields that
  * are malformed, unknown or on the wrong source are dropped; an unrecognized defSource drops
  * all of them, and the word displays as in files without provenance.
  */
-function sanitizeProvenance(w: Record<string, unknown>): void {
+export function sanitizeProvenance(w: Record<string, unknown>): void {
   const source = DEF_SOURCES.includes(w.defSource as DefSource) ? (w.defSource as DefSource) : undefined
   if (source === undefined) delete w.defSource
   const basis = w.basis

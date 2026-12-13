@@ -235,7 +235,8 @@ def prepare(
 
     if (work_dir / MANIFEST).is_file():
         manifest = _load_manifest(work_dir)
-        if manifest.get("glossaries", []) != glossary_paths:
+        # The same glossaries in any order: rows never overlap, so order changes nothing.
+        if sorted(manifest.get("glossaries", [])) != sorted(glossary_paths):
             raise SkillError(
                 f"{work_dir} was prepared with glossaries {manifest.get('glossaries', [])}, "
                 f"not {glossary_paths}. Use a new --work-root (or delete that work directory) "
@@ -516,7 +517,7 @@ def _definition_errors(
         return _glossary_errors(written, token, row)
     if row is not None and (row.kind == "override" or key not in lexicon):
         # A glossary term is tagged "glossary", so the reader can show where it came from.
-        if row.kind == "override" and source in (None, "dictionary"):
+        if row.kind == "override" and key in lexicon and source in (None, "dictionary"):
             pass  # an override may still be used in its CC-CEDICT sense
         else:
             return [
@@ -767,10 +768,10 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
             queue.extend((item, True) for item in _read_json(_chunk_path(work_dir, number, "local")))
 
     position = 0
-    # key -> occurrences of Claude-written contextual glosses, for the words map and report
-    contextual: dict[str, list[dict]] = {}
-    glossed: dict[str, list[dict]] = {}
-    occurrences: dict[str, list[str]] = {}
+    lexicon = _lexicon(manifest)
+    # key -> one record per word token (its source, gloss and evidence), for the words map
+    # and the report
+    records: dict[str, list[dict]] = {}
 
     def annotate(sentence: str) -> tuple[str, list[dict], dict]:
         nonlocal position
@@ -782,27 +783,24 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
             raise SkillError(f"Stored annotation for {item['id']} does not match the source.")
         tokens = []
         for stored in item["tokens"]:
-            # Provenance moves to the word entry; tokens keep the plain schema-v1 shape.
-            token = {
-                k: v for k, v in stored.items() if k not in ("defSource", "basis", "glossary")
-            }
+            # Each word token keeps the source of its own gloss (validated per chunk).
+            token = dict(stored)
             if not token.get("p"):
-                occurrences.setdefault(token["k"], []).append(item["id"])
-                if stored.get("defSource") == "glossary" and stored.get("glossary"):
-                    glossed.setdefault(token["k"], []).append(
-                        {"t": token["t"], "def": token["def"], "glossary": stored["glossary"],
-                         "sentenceId": item["id"]}
-                    )
-                if stored.get("defSource") == "contextual" and stored.get("basis"):
-                    contextual.setdefault(token["k"], []).append(
-                        {"t": token["t"], "def": token["def"], "basis": stored["basis"],
-                         "sentenceId": item["id"]}
-                    )
+                if token.get("defSource") not in DEF_SOURCES:
+                    # A chunk that fell back to local annotation: CC-CEDICT or nothing.
+                    for field in ("defSource", "basis", "glossary"):
+                        token.pop(field, None)
+                    usable = token["k"] in lexicon and token.get("def") != UNAVAILABLE
+                    token["defSource"] = "dictionary" if usable else "unknown"
+                records.setdefault(token["k"], []).append(
+                    {"t": token["t"], "def": token["def"], "source": token["defSource"],
+                     "basis": token.get("basis"), "glossary": token.get("glossary"),
+                     "sentenceId": item["id"]}
+                )
             tokens.append(token)
         return item["translation"], tokens, {"fallback": fallback}
 
     source = (work_dir / "source.txt").read_text(encoding="utf-8")
-    lexicon = _lexicon(manifest)
     data, normalized, report = build_text_file(
         source=source,
         title=manifest["title"],
@@ -815,7 +813,7 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
     if data["textId"] != manifest["textId"]:
         raise SkillError("Work directory source does not match its manifest.")
 
-    review = _apply_provenance(data["words"], lexicon, contextual, occurrences, glossed)
+    review = _apply_provenance(data["words"], lexicon, records)
     report.update(review)
 
     report.update(
@@ -862,66 +860,72 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
     }
 
 
-def _apply_provenance(
-    words: dict[str, dict],
-    lexicon: Lexicon,
-    contextual: dict[str, list[dict]],
-    occurrences: dict[str, list[str]],
-    glossed: dict[str, list[dict]] | None = None,
-) -> dict:
-    """Add defSource/basis/glossary to each word entry and build the report's review lists.
+def _group(records: list[dict], key: str, fields: tuple[str, ...]) -> list[dict]:
+    """Occurrences with the same gloss and evidence, as one review item with their sentences."""
+    grouped: dict[str, dict] = {}
+    for record in records:
+        evidence = {field: record[field] for field in fields}
+        signature = json.dumps([record["def"], evidence], ensure_ascii=False, sort_keys=True)
+        group = grouped.setdefault(
+            signature,
+            {"word": key, "t": record["t"], "def": record["def"],
+             **({"basis": dict(evidence["basis"])} if "basis" in evidence else {}),
+             **(dict(evidence["glossary"]) if "glossary" in evidence else {}),
+             "sentenceIds": []},
+        )
+        if record["sentenceId"] not in group["sentenceIds"]:
+            group["sentenceIds"].append(record["sentenceId"])
+    return list(grouped.values())
 
-    A word with a validated glossary gloss is "glossary" (this includes an override of a
-    CC-CEDICT word). Otherwise a word in CC-CEDICT is "dictionary"; a missing word is
-    "contextual" when any occurrence carries a validated contextual gloss, and "unknown"
-    otherwise (including fallback chunks). The entry's def stays the dictionary field
-    (the placeholder for glossary, contextual and unknown words), so a gloss written for
-    this text is never shown as a dictionary fact.
+
+def _apply_provenance(
+    words: dict[str, dict], lexicon: Lexicon, records: dict[str, list[dict]]
+) -> dict:
+    """Add a word-level defSource to each entry and build the report's review lists.
+
+    Each token already carries the source of its own gloss. The entry's source describes its
+    def: "dictionary" for a word in CC-CEDICT (its def is the dictionary field, even when
+    some occurrences are glossed from a glossary override), otherwise "glossary" when any
+    occurrence has a glossary gloss, "contextual" when any has a contextual one, and
+    "unknown" otherwise. A missing word's entry keeps the placeholder def, so a gloss
+    written for this text is never shown as a dictionary fact.
+
+    definitionSources counts words by the sources their tokens use; a word glossed from
+    the glossary in one sentence and from CC-CEDICT in another counts under both.
     """
-    glossed = glossed or {}
     counts: Counter[str] = Counter()
     glosses: list[dict] = []
     terms: list[dict] = []
     unknown: list[dict] = []
     for key in sorted(words):
         entry = words[key]
-        if key in glossed:
-            entry["defSource"] = "glossary"
-            entry["def"] = UNAVAILABLE
-            entry["glossary"] = dict(glossed[key][0]["glossary"])
-            grouped_terms: dict[tuple, dict] = {}
-            for record in glossed[key]:
-                marker = record["glossary"]
-                group = grouped_terms.setdefault(
-                    (record["def"], marker["file"], marker["source"]),
-                    {"word": key, "t": record["t"], "def": record["def"], **marker,
-                     "sentenceIds": []},
-                )
-                if record["sentenceId"] not in group["sentenceIds"]:
-                    group["sentenceIds"].append(record["sentenceId"])
-            terms.extend(grouped_terms.values())
-        elif key in lexicon:
+        by_source: dict[str, list[dict]] = {}
+        for record in records.get(key, []):
+            by_source.setdefault(record["source"], []).append(record)
+        for field in ("defSource", "basis", "glossary"):
+            entry.pop(field, None)
+        if key in lexicon:
             entry["defSource"] = "dictionary"
-        elif key in contextual:
+        elif "glossary" in by_source:
+            entry["defSource"] = "glossary"
+            entry["glossary"] = dict(by_source["glossary"][0]["glossary"])
+        elif "contextual" in by_source:
             entry["defSource"] = "contextual"
-            entry["basis"] = dict(contextual[key][0]["basis"])
-            grouped: dict[tuple, dict] = {}
-            for record in contextual[key]:
-                basis = record["basis"]
-                group = grouped.setdefault(
-                    (record["def"], basis["kind"], basis["note"]),
-                    {"word": key, "t": record["t"], "def": record["def"],
-                     "basis": dict(basis), "sentenceIds": []},
-                )
-                if record["sentenceId"] not in group["sentenceIds"]:
-                    group["sentenceIds"].append(record["sentenceId"])
-            glosses.extend(grouped.values())
+            entry["basis"] = dict(by_source["contextual"][0]["basis"])
         else:
             entry["defSource"] = "unknown"
+        if entry["defSource"] != "dictionary":
+            entry["def"] = UNAVAILABLE
+        for source in by_source:
+            counts[source] += 1
+        terms.extend(_group(by_source.get("glossary", []), key, ("glossary",)))
+        glosses.extend(_group(by_source.get("contextual", []), key, ("basis",)))
+        if "unknown" in by_source:
             unknown.append(
-                {"word": key, "sentenceIds": list(dict.fromkeys(occurrences.get(key, [])))}
+                {"word": key, "sentenceIds": list(dict.fromkeys(
+                    record["sentenceId"] for record in by_source["unknown"]
+                ))}
             )
-        counts[entry["defSource"]] += 1
     # Identifications of real people or organizations are the riskiest glosses: listed apart.
     referents = [item for item in glosses if item["basis"]["kind"] == "identified_referent"]
     return {

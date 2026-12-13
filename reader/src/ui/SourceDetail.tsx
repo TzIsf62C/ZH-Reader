@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { SourceDetail as Detail } from '../core/definition.ts'
+import { displayUrl, type SourceDetail as Detail } from '../core/definition.ts'
 
 /**
  * A collapsed "Why?" (contextual) or "Source" (glossary) toggle. Clicks don't reach the
@@ -44,9 +44,4 @@ export function SourceDetail({ detail }: { detail: Detail | null }) {
       )}
     </div>
   )
-}
-
-function displayUrl(url: string): string {
-  const u = new URL(url)
-  return decodeURI(u.host + u.pathname).replace(/\/$/, '')
 }
