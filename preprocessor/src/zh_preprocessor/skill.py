@@ -560,6 +560,34 @@ def draft_sentence(
     return drafted
 
 
+def _missed_glossary_terms(
+    sentence: dict, pairs: list[tuple[dict, str]], lexicon: Lexicon, glossary: Glossary | None
+) -> list[str]:
+    """Glossary terms in a sentence that the draft did not make one token.
+
+    The draft keeps jieba's dictionary words whole, so a term whose edge jieba joined to a
+    neighbor (在 / 艾尔 / 登法 / 环中) cannot be joined; report it for a written correction.
+    One-character terms are left out: inside a dictionary word they are usually not the term.
+    """
+    if glossary is None:
+        return []
+    text = canonical_simplified(sentence["text"])
+    joined = [canonical_simplified(token["t"]) for token, mark in pairs if mark == "G"]
+    missed = []
+    for row in glossary.rows.values():
+        term = canonical_simplified(row.term)
+        if len(term) < 2 or term not in text or any(term in word for word in joined):
+            continue
+        if row.kind == "term" and lexicon.keys_for(row.term):
+            continue  # a term in CC-CEDICT is glossed from the dictionary
+        missed.append(
+            f'{sentence["id"]}: glossary {row.kind} "{row.term}" is in the text but not one '
+            "token in the draft. If the text uses it, write the sentence's tokens with it as "
+            'one "glossary" token.'
+        )
+    return missed
+
+
 def _review_line(token: dict, mark: str, lexicon: Lexicon, seen: set[str]) -> str:
     """One token for the review; a word's other readings are listed at its first use only."""
     if "py" not in token:
@@ -592,9 +620,11 @@ def draft(work_dir: Path, number: int) -> dict:
     chunk_input = _read_json(_chunk_path(work_dir, number, "input"))
     drafted = []
     review = []
+    missed: list[str] = []
     seen: set[str] = set()
     for sentence in chunk_input["sentences"]:
         pairs = draft_sentence(sentence, lexicon, glossary)
+        missed.extend(_missed_glossary_terms(sentence, pairs, lexicon, glossary))
         drafted.append({"id": sentence["id"], "tokens": [token for token, _ in pairs]})
         review.append(
             f"{sentence['id']} {json.dumps(sentence['text'].strip(), ensure_ascii=False)}\n  "
@@ -615,25 +645,64 @@ def draft(work_dir: Path, number: int) -> dict:
         "marks": '"+" re-segmented, "G" glossary, "!" unknown, {..} other readings',
         "gaps": [gap["word"] for gap in chunk_input.get("gaps", [])],
         "review": review,
-        "draftIssues": issues,
+        "needsTokens": _gap_sentence_ids(chunk_input),
+        "draftIssues": issues + missed,
     }
 
 
-def _with_draft_tokens(work_dir: Path, number: int, output: Any) -> Any:
-    """Fill sentences written without "tokens" from the chunk's draft, if there is one."""
+def _gap_words(sentence: dict) -> list[str]:
+    """The sentence's multi-character words missing from CC-CEDICT, in order, once each.
+
+    A one-character gap is drafted "unknown" (or from the glossary), which is never wrong;
+    a longer one is split into dictionary words, which is often wrong (雪莉 -> 雪 + 莉).
+    """
+    words: list[str] = []
+    for token in sentence["tokens"]:
+        if (
+            "candidates" in token
+            and token["candidates"] is None
+            and len(token["t"]) > 1
+            and token["t"] not in words
+        ):
+            words.append(token["t"])
+    return words
+
+
+def _gap_sentence_ids(chunk_input: dict) -> list[str]:
+    return [sentence["id"] for sentence in chunk_input["sentences"] if _gap_words(sentence)]
+
+
+def _with_draft_tokens(
+    work_dir: Path, number: int, output: Any, chunk_input: dict
+) -> tuple[Any, list[str]]:
+    """Fill sentences written without "tokens" from the chunk's draft, if there is one.
+
+    Returns (output, errors). A sentence with a dictionary gap must have its tokens written:
+    the draft's split of a gap word is a guess, and taking it unread would present the
+    split's glosses as dictionary facts. Such a sentence is still filled, so the rest of
+    the chunk is checked in the same pass, but the errors fail validation.
+    """
     path = _chunk_path(work_dir, number, "draft")
     # check_chunk_output also accepts {"sentences": [...]}.
     if isinstance(output, dict) and isinstance(output.get("sentences"), list):
         output = output["sentences"]
     if not isinstance(output, list) or not path.is_file():
-        return output
+        return output, []
     drafted = {item["id"]: item["tokens"] for item in _read_json(path)}
-    return [
-        {**item, "tokens": drafted[item.get("id")]}
-        if isinstance(item, dict) and "tokens" not in item and item.get("id") in drafted
-        else item
-        for item in output
-    ]
+    gaps = {sentence["id"]: _gap_words(sentence) for sentence in chunk_input["sentences"]}
+    filled, errors = [], []
+    for item in output:
+        if isinstance(item, dict) and "tokens" not in item and item.get("id") in drafted:
+            if gaps.get(item["id"]):
+                words = ", ".join(gaps[item["id"]])
+                errors.append(
+                    f"{item['id']}: has dictionary gaps ({words}), so its tokens must be "
+                    "written, not taken from the draft. Keep the draft's split only where "
+                    'it is right; otherwise gloss the gap word "contextual" or "unknown".'
+                )
+            item = {**item, "tokens": drafted[item["id"]]}
+        filled.append(item)
+    return filled, errors
 
 
 # ---------------------------------------------------------------------------
@@ -717,6 +786,18 @@ _GLOSS_STOPWORDS = frozenset(
 
 def _gloss_words(text: str) -> list[str]:
     return _GLOSS_WORD.findall(text.lower().replace("'s", ""))
+
+
+def _sense_form(sense: str) -> str:
+    """A sense compared loosely: case, spacing, a leading "to " and end punctuation ignored."""
+    text = " ".join(sense.lower().split()).strip(" .;,")
+    return text[3:] if text.startswith("to ") else text
+
+
+def _same_sense(definition: str, senses: list[str]) -> str | None:
+    """The sense a definition restates, if it is one of `senses` up to _sense_form."""
+    wanted = _sense_form(definition)
+    return next((sense for sense in senses if _sense_form(sense) == wanted), None)
 
 
 def gloss_matches_dictionary(gloss: str, key: str, lexicon: Lexicon) -> bool:
@@ -956,7 +1037,7 @@ def _in_context_errors(
             'text comes from there: use "defSource": "glossary" and remove "inContext".'
         ]
     shape = '"inContext": {"def": the sense in this text, "basis": {"kind": "sentence_context", "note": the evidence}}'
-    if not isinstance(value, dict) or set(value) - set(IN_CONTEXT_FIELDS):
+    if not isinstance(value, dict) or set(value) != set(IN_CONTEXT_FIELDS):
         return [f"has a malformed inContext. Write {shape}, or remove it."]
     errors = []
     definition, basis = value.get("def"), value.get("basis")
@@ -969,10 +1050,12 @@ def _in_context_errors(
                 f"has an inContext sense of {len(definition.split())} words; the limit is "
                 f"{MAX_CONTEXTUAL_WORDS}. Shorten it."
             )
-        if definition.lower() == token["def"].strip().lower():
+        sense = _same_sense(definition, [token["def"], *lexicon.all_senses.get(token["k"], [])])
+        if sense is not None:
             errors.append(
-                "has an inContext sense equal to its dictionary gloss. Use inContext only "
-                "when no CC-CEDICT sense fits the text; otherwise remove it."
+                f'has an inContext sense that CC-CEDICT already has ("{sense}"). Use '
+                "inContext only when no CC-CEDICT sense fits the text; otherwise gloss the "
+                "word with that sense and remove inContext."
             )
     kinds = " or ".join(f'"{kind}"' for kind in IN_CONTEXT_BASIS_KINDS)
     if (
@@ -1109,13 +1192,16 @@ def validate(work_dir: Path, number: int) -> dict:
         accepted, errors = [], [f"Output is not valid JSON: {error}"]
     else:
         lexicon = _lexicon(manifest)
+        chunk_input = _read_json(_chunk_path(work_dir, number, "input"))
+        filled, draft_errors = _with_draft_tokens(work_dir, number, output, chunk_input)
         accepted, errors = check_chunk_output(
-            _read_json(_chunk_path(work_dir, number, "input")),
-            _with_draft_tokens(work_dir, number, output),
+            chunk_input,
+            filled,
             lexicon,
             (work_dir / "source.txt").read_text(encoding="utf-8"),
             _glossary(manifest, lexicon),
         )
+        errors = draft_errors + errors
 
     if not errors:
         _write_json(_chunk_path(work_dir, number, "result"), accepted)

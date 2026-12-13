@@ -1,3 +1,4 @@
+import { UNAVAILABLE } from './definition.ts'
 import { DEF_SOURCES, SUPPORTED_SCHEMA_VERSION, type DefSource, type TextFile } from './types.ts'
 
 export type ValidationResult = { ok: true; data: TextFile } | { ok: false; error: string }
@@ -103,6 +104,7 @@ export function sanitizeInContext(tok: Record<string, unknown>): void {
     tok.defSource === 'dictionary' &&
     isObj(sense) &&
     nonEmpty(sense.def) &&
+    sense.def !== UNAVAILABLE &&
     isObj(sense.basis) &&
     IN_CONTEXT_BASIS_KINDS.includes(sense.basis.kind as string) &&
     nonEmpty(sense.basis.note)

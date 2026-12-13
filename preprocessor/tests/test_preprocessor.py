@@ -1470,6 +1470,7 @@ DRAFT_CEDICT = (
     "中華全國婦女聯合會 中华全国妇女联合会 [Zhong1 hua2 Quan2 guo2 Fu4 nu:3 Lian2 he2 hui4] "
     "/All-China Women's Federation/\n"
     "伊 伊 [yi1] /there/then/that/other/she/her/this/thee/he/\n"
+    "科來 科来 [ke1 lai2] /test word/\n"
 )
 DRAFT_GLOSSARY = (
     "term\tkind\tpinyin\tenglish\tnote\tsource\n"
@@ -1567,6 +1568,44 @@ class DraftAndSenseTests(unittest.TestCase):
     def test_a_one_character_glossary_term_is_drafted_from_the_glossary(self):
         self.assertEqual(self.draft(("咕", False)), [("咕", "Goo", "glossary", "G")])
 
+    def missed(self, *tokens):
+        sentence = draft_input(*tokens)
+        pairs = skill.draft_sentence(sentence, self.lexicon, self.glossary)
+        return skill._missed_glossary_terms(sentence, pairs, self.lexicon, self.glossary)
+
+    def test_a_glossary_term_inside_a_dictionary_word_is_reported(self):
+        # jieba joined 科 to 來, so 法爾科 cannot be joined without breaking 科來.
+        self.assertNotIn("G", [mark for *_, mark in self.draft(
+            ("法", True), ("爾", True), ("科來", True))])
+        missed = self.missed(("法", True), ("爾", True), ("科來", True))
+        self.assertEqual(len(missed), 1, missed)
+        self.assertIn('"法爾科"', missed[0])
+
+    def test_a_joined_glossary_term_is_not_reported(self):
+        self.assertEqual(self.missed(("法", True), ("爾", True), ("科", True)), [])
+        self.assertEqual(self.missed(("麥克", True), ("勞德來", False)), [])
+
+    def in_context_errors(self, sense, gloss="belt"):
+        chunk = {"sentences": [{"id": "p0s0", "text": "熱議中帶來"}]}
+        output = [{"id": "p0s0", "translation": "x", "tokens": [
+            {"t": "熱議", "py": "rèyì", "def": "heated debate"},
+            {"t": "中", "py": "zhōng", "def": "within"},
+            {"t": "帶", "py": "dài", "def": gloss, "inContext": {
+                "def": sense, "basis": {"kind": "sentence_context", "note": "熱議中"}}},
+            {"t": "來", "py": "lái", "def": "to come"}]}]
+        return skill.check_chunk_output(chunk, output, self.lexicon)[1]
+
+    def test_an_in_context_sense_that_cedict_has_is_rejected(self):
+        for sense in ("to bring", "Bring", " to  take along. ", "belt"):
+            with self.subTest(sense):
+                errors = self.in_context_errors(sense)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("CC-CEDICT already has", errors[0])
+
+    def test_an_in_context_sense_sharing_a_word_with_a_sense_is_accepted(self):
+        # "tire tread" shares "tire" with a sense but is not one, so it may be new.
+        self.assertEqual(self.in_context_errors("tire tread"), [])
+
     def test_more_senses_lists_a_short_sense_inside_a_shown_one(self):
         # "he" occurs inside "there", "then", "she" and "thee", which the hint shows.
         chunk = {"sentences": [{"id": "p0s0", "text": "伊"}]}
@@ -1620,6 +1659,59 @@ class DraftCommandTests(unittest.TestCase):
                     {"id": "p0s1", "translation": "Today I go."}])
         result = skill.validate(self.work_dir, 1)
         self.assertEqual(result["status"], "retry")
+
+
+class DraftGapTests(unittest.TestCase):
+    """A sentence with a dictionary gap may not take its tokens from the draft unread."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+        result = skill.prepare(
+            FIXTURES / "dictionary-gaps.txt", output_dir=self.fixture.root / "out",
+            work_root=self.fixture.root / "work", cedict=FIXTURES / "dictionary-gaps-cedict.txt",
+            hsk=self.fixture.hsk,
+        )
+        self.work_dir = Path(result["workDir"])
+        self.chunk = json.loads(skill._chunk_path(self.work_dir, 1, "input").read_text("utf-8"))
+        self.result = skill.draft(self.work_dir, 1)
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def validate(self, written):
+        """Write translations only, plus tokens for the sentence ids in `written`."""
+        drafted = {item["id"]: item["tokens"] for item in json.loads(
+            Path(self.result["draft"]).read_text("utf-8"))}
+        output = [{"id": s["id"], "translation": "T.",
+                   **({"tokens": drafted[s["id"]]} if s["id"] in written else {})}
+                  for s in self.chunk["sentences"]]
+        skill._chunk_path(self.work_dir, 1, "output").write_text(
+            json.dumps(output, ensure_ascii=False), encoding="utf-8")
+        return skill.validate(self.work_dir, 1)
+
+    def test_draft_names_the_sentences_that_need_tokens(self):
+        expected = [s["id"] for s in self.chunk["sentences"] if any(
+            t.get("candidates", []) is None and len(t["t"]) > 1 for t in s["tokens"])]
+        self.assertEqual(self.result["needsTokens"], expected)
+        self.assertEqual(expected[:2], ["p0s0", "p0s1"])  # 雪莉, 滤水器
+
+    def test_a_sentence_without_gaps_needs_no_tokens(self):
+        # DraftCommandTests covers the whole flow; this is the rule on its own.
+        sentence = {"id": "p0s0", "tokens": [
+            {"t": "叽", "py": "jī", "candidates": None},  # one character: drafted unknown
+            {"t": "水", "py": "shuǐ", "candidates": [{"py": "shuǐ", "def": "water"}]}]}
+        self.assertEqual(skill._gap_words(sentence), [])
+
+    def test_a_gap_sentence_without_tokens_is_rejected(self):
+        result = self.validate(written=set())
+        self.assertEqual(result["status"], "retry")
+        gap_errors = [e for e in result["errors"] if "dictionary gaps" in e]
+        self.assertEqual([e.split(":")[0] for e in gap_errors], self.result["needsTokens"])
+        self.assertIn("雪莉", gap_errors[0])
+
+    def test_written_tokens_satisfy_the_gap_rule(self):
+        result = self.validate(written=set(self.result["needsTokens"]))
+        self.assertFalse([e for e in result["errors"] if "dictionary gaps" in e], result)
 
 
 SINK_SENSE = {"def": "housing for the filter", "basis": {
@@ -1686,6 +1778,13 @@ class InContextTests(unittest.TestCase):
                 errors = self.check(gap_token("水槽", "sink", inContext=sense))[1]
                 self.assertTrue(errors, name)
                 self.assertTrue(all("水槽" in e for e in errors), errors)
+
+    def test_a_sense_without_def_or_basis_is_reported_as_malformed(self):
+        for sense in ({"def": "housing"}, {"basis": SINK_SENSE["basis"]}):
+            with self.subTest(sense):
+                errors = self.check(gap_token("水槽", "sink", inContext=sense))[1]
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("malformed inContext", errors[0])
 
     def test_only_sentence_context_is_accepted_as_basis(self):
         for kind in ("identified_referent", "components", "transparent_compound", "intuition"):

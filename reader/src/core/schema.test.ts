@@ -95,6 +95,24 @@ describe('schema validation', () => {
     expect(okGazette).not.toHaveProperty('inContext')
   })
 
+  it('drops an inContext whose sense is the unavailable placeholder', () => {
+    const raw = JSON.parse(
+      readFileSync(new URL('../../e2e/fixtures/def-sources.json', import.meta.url), 'utf8'),
+    )
+    const [me] = raw.paragraphs[0].sentences[0].tokens
+    Object.assign(me, {
+      defSource: 'dictionary',
+      inContext: {
+        def: '[definition unavailable]',
+        basis: { kind: 'sentence_context', note: '我去银行' },
+      },
+    })
+    const res = validateTextFile(raw)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.paragraphs[0].sentences[0].tokens[0]).not.toHaveProperty('inContext')
+  })
+
   it('rejects non-objects and missing paragraphs', () => {
     expect(validateTextFile(null).ok).toBe(false)
     expect(validateTextFile({ ...load('sample-simplified.json'), paragraphs: [] }).ok).toBe(false)
