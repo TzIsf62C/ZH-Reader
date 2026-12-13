@@ -1467,11 +1467,15 @@ DRAFT_CEDICT = (
     "爾 尔 [er3] /thus/\n"
     "科 科 [ke1] /branch of study/\n"
     "來 来 [lai2] /to come/\n"
+    "中華全國婦女聯合會 中华全国妇女联合会 [Zhong1 hua2 Quan2 guo2 Fu4 nu:3 Lian2 he2 hui4] "
+    "/All-China Women's Federation/\n"
+    "伊 伊 [yi1] /there/then/that/other/she/her/this/thee/he/\n"
 )
 DRAFT_GLOSSARY = (
     "term\tkind\tpinyin\tenglish\tnote\tsource\n"
     "麥克勞德\tterm\tMàikèláodé\tMcCloud\tsurname\thttps://example.org/mccloud\n"
     "法爾科\tterm\tFǎ'ěrkē\tFalco\tcharacter\thttps://example.org/falco\n"
+    "咕\tterm\tgū\tGoo\tone-character name\thttps://example.org/goo\n"
 )
 
 
@@ -1553,6 +1557,25 @@ class DraftAndSenseTests(unittest.TestCase):
     def test_traditional_token_takes_its_own_headword(self):
         self.assertEqual(self.draft(("後", True))[0][1], "back")
 
+    def test_a_dictionary_word_longer_than_the_merge_limit_is_kept_whole(self):
+        word = "中華全國婦女聯合會"
+        self.assertGreater(len(word), skill.MAX_WORD_LENGTH)
+        self.assertEqual(self.draft(("來", True), (word, True), "。"), [
+            ("來", "to come", None, ""), (word, "All-China Women's Federation", None, ""),
+            ("。", None, None, "")])
+
+    def test_a_one_character_glossary_term_is_drafted_from_the_glossary(self):
+        self.assertEqual(self.draft(("咕", False)), [("咕", "Goo", "glossary", "G")])
+
+    def test_more_senses_lists_a_short_sense_inside_a_shown_one(self):
+        # "he" occurs inside "there", "then", "she" and "thee", which the hint shows.
+        chunk = {"sentences": [{"id": "p0s0", "text": "伊"}]}
+        output = [{"id": "p0s0", "translation": "x", "tokens": [
+            {"t": "伊", "py": "yī", "def": "spaceship"}]}]
+        errors = skill.check_chunk_output(chunk, output, self.lexicon)[1]
+        self.assertEqual(len(errors), 1)
+        self.assertIn('More senses: ["he"]', errors[0])
+
 
 class DraftCommandTests(unittest.TestCase):
     def setUp(self):
@@ -1584,6 +1607,13 @@ class DraftCommandTests(unittest.TestCase):
         stored = json.loads(skill._chunk_path(self.work_dir, 1, "result").read_text("utf-8"))
         self.assertEqual([t["t"] for t in stored[0]["tokens"]], ["我", "去", "银行", "。"])
         self.assertEqual(stored[1]["tokens"][1]["def"], "me")  # written tokens win
+
+    def test_draft_fills_sentences_in_the_wrapped_output_form(self):
+        skill.draft(self.work_dir, 1)
+        self.write({"sentences": [{"id": "p0s0", "translation": "I go to the bank."},
+                                  {"id": "p0s1", "translation": "Today I go."}]})
+        result = skill.validate(self.work_dir, 1)
+        self.assertEqual(result["status"], "done", result.get("errors"))
 
     def test_sentence_without_tokens_and_no_draft_is_rejected(self):
         self.write([{"id": "p0s0", "translation": "I go to the bank."},
@@ -1673,12 +1703,29 @@ class InContextTests(unittest.TestCase):
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn("quotes nothing from the text", errors[0])
 
-    def test_glossary_words_take_their_sense_from_the_glossary(self):
+    def test_an_override_row_gives_the_sense_instead(self):
         path = self.fixture.root / "test-domain.tsv"
         path.write_text(GLOSSARY_TSV.rsplit("水槽\tterm", 1)[0], encoding="utf-8")
         errors = self.check(self.sink(), glossary=Glossary([path]))[1]
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("is in the glossary", errors[0])
+        self.assertIn("glossary override row", errors[0])
+
+    def test_a_term_row_for_a_dictionary_word_still_allows_a_sense(self):
+        # CC-CEDICT wins over a "term" row, so the glossary gives no sense for the word.
+        path = self.fixture.root / "test-domain.tsv"
+        path.write_text(GLOSSARY_TSV.split("\n", 1)[0] + "\n"
+                        "水槽\tterm\tshuǐcáo\tSink Station\tplace\thttps://example.org/s\n",
+                        encoding="utf-8")
+        accepted, errors = self.check(self.sink(), glossary=Glossary([path]))
+        self.assertEqual(errors, [])
+        token = next(t for t in accepted[0]["tokens"] if t["t"] == "水槽")
+        self.assertEqual(token["inContext"], SINK_SENSE)
+
+    def test_a_misfiled_glossary_source_gets_no_contextual_advice(self):
+        sink = gap_token("水槽", "sink", defSource="glossary", inContext=SINK_SENSE)
+        errors = self.check(sink)[1]
+        self.assertTrue(errors)
+        self.assertFalse(any("only a CC-CEDICT word" in e for e in errors), errors)
 
     def test_schema_rejects_a_misplaced_or_malformed_sense(self):
         def document(token):

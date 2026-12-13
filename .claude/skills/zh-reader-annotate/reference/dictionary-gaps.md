@@ -24,7 +24,7 @@ Sometimes the text uses a CC-CEDICT word in a sense none of its senses covers: å
 - Only when **no** dictionary sense fits the text. Never for nuance, paraphrase or a sense one of the candidates already gives: pick that candidate instead.
 - `def`: 12 words or fewer, different from the dictionary gloss. For a name, give only the kind of name ("male given name", "car brand name"), as in "Names" below.
 - `basis.kind` is always `sentence_context`, and the note quotes two or more characters from the text, other than the word itself, that establish the sense. `inContext` never identifies a person: a name the dictionary pins to someone else gets "personal name", not who they are.
-- Not on a word with a glossary row (the glossary gives its sense), and not on `contextual`, `glossary` or `unknown` tokens.
+- Not on a word with a glossary `override` row (the override gives its sense; a `term` row for a CC-CEDICT word is not used, so `inContext` is still allowed there), and not on `contextual`, `glossary` or `unknown` tokens.
 
 The reader shows the dictionary gloss first, with "In this text: car model name" beneath it and the note under "Why?". Vocab keeps the dictionary gloss. The report lists every `inContext` sense in `inContextGlosses` for review.
 

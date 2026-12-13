@@ -473,7 +473,7 @@ def _segment_run(
         position = end
 
     def row_for(word: str) -> GlossaryRow | None:
-        if glossary is None or len(word) < 2:
+        if glossary is None:
             return None
         row = glossary.get(lexicon.key(word)) or glossary.get(canonical_simplified(word))
         if row is None or (row.kind == "term" and lexicon.keys_for(word)):
@@ -504,7 +504,12 @@ def _segment_run(
             continue
         (words, singles, rarity), *_ = best[start]
         options = []
-        for end in range(min(size, start + MAX_WORD_LENGTH), start, -1):
+        ends = list(range(min(size, start + MAX_WORD_LENGTH), start, -1))
+        if start in strong and strong[start] - start > MAX_WORD_LENGTH:
+            # jieba's longer dictionary words (中华全国妇女联合会) are kept whole, so the
+            # path through their characters, which are all inside, still has an end.
+            ends.insert(0, strong[start])
+        for end in ends:
             if end in inside:
                 continue
             word = text[start:end]
@@ -617,6 +622,9 @@ def draft(work_dir: Path, number: int) -> dict:
 def _with_draft_tokens(work_dir: Path, number: int, output: Any) -> Any:
     """Fill sentences written without "tokens" from the chunk's draft, if there is one."""
     path = _chunk_path(work_dir, number, "draft")
+    # check_chunk_output also accepts {"sentences": [...]}.
+    if isinstance(output, dict) and isinstance(output.get("sentences"), list):
+        output = output["sentences"]
     if not isinstance(output, list) or not path.is_file():
         return output
     drafted = {item["id"]: item["tokens"] for item in _read_json(path)}
@@ -691,7 +699,7 @@ def check_chunk_output(
                 continue
             for error in _definition_errors(written, token, lexicon, context_text, glossary):
                 errors.append(f'{sentence["id"]}: "{token["t"]}" {error}')
-            for error in _in_context_errors(written, token, context_text, glossary):
+            for error in _in_context_errors(written, token, lexicon, context_text, glossary):
                 errors.append(f'{sentence["id"]}: "{token["t"]}" {error}')
         accepted.append({"id": sentence["id"], "translation": translation, "tokens": tokens})
 
@@ -826,7 +834,7 @@ def _definition_errors(
             return [
                 f"has the def {json.dumps(definition)}, which matches no CC-CEDICT sense. "
                 "Do not replace dictionary definitions: choose the sense that fits and keep "
-                f"at least one of its words. {hint}{_more_senses_hint(lexicon, key, hint)}"
+                f"at least one of its words. {hint}{_more_senses_hint(lexicon, token['t'], key)}"
             ]
         return []
 
@@ -915,7 +923,11 @@ def _definition_errors(
 
 
 def _in_context_errors(
-    written: dict, token: dict, context_text: str, glossary: Glossary | None = None
+    written: dict,
+    token: dict,
+    lexicon: Lexicon,
+    context_text: str,
+    glossary: Glossary | None = None,
 ) -> list[str]:
     """Check a dictionary token's optional inContext sense and record it on the token.
 
@@ -926,7 +938,7 @@ def _in_context_errors(
     value = written.get("inContext")
     if value is None:
         return []
-    if token.get("defSource") != "dictionary":
+    if token["k"] not in lexicon:
         return [
             'has an "inContext" sense, which only a CC-CEDICT word may carry. A word missing '
             'from CC-CEDICT takes a "contextual" gloss instead; remove "inContext".'
@@ -936,10 +948,12 @@ def _in_context_errors(
         if glossary
         else None
     )
-    if row is not None:
+    if row is not None and row.kind == "override":
+        # A "term" row for a CC-CEDICT word is not used (CC-CEDICT wins), so the text's
+        # sense may still need inContext; an override row already gives it.
         return [
-            f"is in the glossary ({row.file} line {row.line}), so its sense in this text comes "
-            'from there: remove "inContext".'
+            f"has a glossary override row ({row.file} line {row.line}), so its sense in this "
+            'text comes from there: use "defSource": "glossary" and remove "inContext".'
         ]
     shape = '"inContext": {"def": the sense in this text, "basis": {"kind": "sentence_context", "note": the evidence}}'
     if not isinstance(value, dict) or set(value) - set(IN_CONTEXT_FIELDS):
@@ -996,23 +1010,40 @@ def _quotes_context(note: str, word: str, text: str) -> bool:
     return False
 
 
-def _candidate_hint(lexicon: Lexicon, word: str, limit: int = 6, width: int = 160) -> str:
-    candidates = lexicon.candidates(word) or []
-    parts = []
-    for candidate in candidates[:limit]:
+HINT_READINGS = 6
+HINT_WIDTH = 160
+
+
+def _shown_readings(lexicon: Lexicon, word: str) -> list[tuple[str, str]]:
+    """(pinyin, definition) as the candidate hint shows them: capped and truncated."""
+    shown = []
+    for candidate in (lexicon.candidates(word) or [])[:HINT_READINGS]:
         definition = candidate["def"]
-        if len(definition) > width:
-            definition = definition[: width - 1] + "…"
-        parts.append(f"[{candidate['py']}] {definition}")
-    return json.dumps(parts, ensure_ascii=False)
+        if len(definition) > HINT_WIDTH:
+            definition = definition[: HINT_WIDTH - 1] + "…"
+        shown.append((candidate["py"], definition))
+    return shown
 
 
-def _more_senses_hint(lexicon: Lexicon, key: str, shown: str, limit: int = 30) -> str:
-    """The senses past those the candidate hint shows (chunk files cap each reading)."""
-    more = [sense for sense in lexicon.all_senses.get(key, []) if sense not in shown][:limit]
+def _candidate_hint(lexicon: Lexicon, word: str) -> str:
+    return json.dumps(
+        [f"[{py}] {definition}" for py, definition in _shown_readings(lexicon, word)],
+        ensure_ascii=False,
+    )
+
+
+def _more_senses_hint(lexicon: Lexicon, word: str, key: str, limit: int = 30) -> str:
+    """The senses past those the candidate hint shows (chunk files cap each reading).
+
+    A sense counts as shown only when it appears whole between the "; " separators of a
+    shown definition, so a short sense ("he") is not taken as shown inside a longer one.
+    """
+    shown = [f"; {definition.rstrip('…')}; " for _, definition in _shown_readings(lexicon, word)]
+    senses = dict.fromkeys(lexicon.all_senses.get(key, []))
+    more = [sense for sense in senses if not any(f"; {sense}; " in text for text in shown)]
     if not more:
         return ""
-    return f" More senses: {json.dumps(more, ensure_ascii=False)}"
+    return f" More senses: {json.dumps(more[:limit], ensure_ascii=False)}"
 
 
 def _join_hint(expected: str, item: dict) -> str:
