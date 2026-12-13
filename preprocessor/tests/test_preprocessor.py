@@ -1689,11 +1689,24 @@ class DraftGapTests(unittest.TestCase):
             json.dumps(output, ensure_ascii=False), encoding="utf-8")
         return skill.validate(self.work_dir, 1)
 
-    def test_draft_names_the_sentences_that_need_tokens(self):
-        expected = [s["id"] for s in self.chunk["sentences"] if any(
-            t.get("candidates", []) is None and len(t["t"]) > 1 for t in s["tokens"])]
-        self.assertEqual(self.result["needsTokens"], expected)
-        self.assertEqual(expected[:2], ["p0s0", "p0s1"])  # 雪莉, 滤水器
+    def write(self, output):
+        skill._chunk_path(self.work_dir, 1, "output").write_text(
+            json.dumps(output, ensure_ascii=False), encoding="utf-8")
+        return skill.validate(self.work_dir, 1)
+
+    def sentence(self, sentence_id):
+        return next(s for s in self.chunk["sentences"] if s["id"] == sentence_id)
+
+    def drafted(self, sentence_id):
+        return next(item["tokens"] for item in json.loads(
+            Path(self.result["draft"]).read_text("utf-8")) if item["id"] == sentence_id)
+
+    def test_draft_names_the_gaps_to_confirm(self):
+        expected = {s["id"]: skill._gap_words(s) for s in self.chunk["sentences"]
+                    if skill._gap_words(s)}
+        self.assertEqual(self.result["gapsToConfirm"], expected)
+        self.assertEqual(self.result["gapsToConfirm"]["p0s0"][0], "雪莉")
+        self.assertEqual(self.result["gapsToConfirm"]["p0s1"], ["滤水器"])
 
     def test_a_sentence_without_gaps_needs_no_tokens(self):
         # DraftCommandTests covers the whole flow; this is the rule on its own.
@@ -1705,13 +1718,138 @@ class DraftGapTests(unittest.TestCase):
     def test_a_gap_sentence_without_tokens_is_rejected(self):
         result = self.validate(written=set())
         self.assertEqual(result["status"], "retry")
-        gap_errors = [e for e in result["errors"] if "dictionary gaps" in e]
-        self.assertEqual([e.split(":")[0] for e in gap_errors], self.result["needsTokens"])
+        gap_errors = [e for e in result["errors"] if "not confirmed" in e]
+        self.assertEqual([e.split(":")[0] for e in gap_errors], list(self.result["gapsToConfirm"]))
         self.assertIn("雪莉", gap_errors[0])
 
     def test_written_tokens_satisfy_the_gap_rule(self):
-        result = self.validate(written=set(self.result["needsTokens"]))
-        self.assertFalse([e for e in result["errors"] if "dictionary gaps" in e], result)
+        result = self.validate(written=set(self.result["gapsToConfirm"]))
+        self.assertFalse([e for e in result["errors"] if "not confirmed" in e], result)
+
+    def output(self, **items):
+        """Translations for every sentence; `items` adds fields to the named sentence ids."""
+        return [{"id": s["id"], "translation": "T.", **items.get(s["id"], {})}
+                for s in self.chunk["sentences"]]
+
+    def confirm_all_but(self, *skipped):
+        return {sentence_id: {"keep": words}
+                for sentence_id, words in self.result["gapsToConfirm"].items()
+                if sentence_id not in skipped}
+
+    def test_keep_confirms_the_drafts_split(self):
+        result = self.write(self.output(**self.confirm_all_but()))
+        self.assertEqual(result["status"], "done", result["errors"])
+
+    def test_keep_must_name_a_gap_word_of_the_sentence(self):
+        items = self.confirm_all_but("p0s0")
+        items["p0s0"] = {"keep": [*self.result["gapsToConfirm"]["p0s0"], "厨房"]}
+        result = self.write(self.output(**items))
+        self.assertEqual(len(result["errors"]), 1, result["errors"])
+        self.assertIn('"keep" names "厨房"', result["errors"][0])
+
+    def test_a_short_fix_merges_tokens_and_confirms_the_gap(self):
+        self.assertIn("雪", [t["t"] for t in self.drafted("p0s0")])
+        items = self.confirm_all_but("p0s0")
+        others = [w for w in self.result["gapsToConfirm"]["p0s0"] if w != "雪莉"]
+        items["p0s0"] = {"keep": others, "fix": [{"t": "雪莉", "py": "Xuělì", "def": "female given name",
+                                  "defSource": "contextual", "basis": {
+                                      "kind": "components",
+                                      "note": "莉: used in the transliteration of female names"}}]}
+        result = self.write(self.output(**items))
+        self.assertEqual(result["status"], "done", result["errors"])
+        stored = json.loads(skill._chunk_path(self.work_dir, 1, "result").read_text("utf-8"))
+        self.assertIn("雪莉", [t["t"] for t in stored[0]["tokens"]])
+
+    def test_a_span_fix_replaces_a_run_with_several_tokens(self):
+        tokens, ranges, errors = skill._apply_fixes("p0s0", [
+            {"t": "一"}, {"t": "个人"}, {"t": "。"}], [{"span": "一个人", "tokens": [
+                {"t": "一"}, {"t": "个"}, {"t": "人"}]}])
+        self.assertEqual(errors, [])
+        self.assertEqual([t["t"] for t in tokens], ["一", "个", "人", "。"])
+        self.assertEqual(ranges, [(0, 3)])
+
+    def test_a_fix_must_join_to_its_span(self):
+        errors = skill._apply_fixes("p0s0", [{"t": "一"}, {"t": "个人"}], [
+            {"span": "一个人", "tokens": [{"t": "一"}, {"t": "个"}]}])[2]
+        self.assertIn("join to", errors[0])
+
+    def test_a_fix_off_token_edges_is_rejected(self):
+        errors = skill._apply_fixes("p0s0", [{"t": "静"}, {"t": "文选"}], [{"t": "静文"}])[2]
+        self.assertIn("matches no run of whole draft tokens", errors[0])
+        self.assertIn("静 | 文选", errors[0])
+
+    def test_a_repeated_span_needs_n_or_all(self):
+        tokens = [{"t": "更", "def": "x"}, {"t": "好"}, {"t": "更", "def": "x"}]
+        errors = skill._apply_fixes("p0s0", tokens, [{"t": "更", "def": "more"}])[2]
+        self.assertIn('add "n"', errors[0])
+        second = skill._apply_fixes("p0s0", tokens, [{"t": "更", "def": "more", "n": 2}])[0]
+        self.assertEqual([t["def"] for t in second if t["t"] == "更"], ["x", "more"])
+        every = skill._apply_fixes("p0s0", tokens, [{"t": "更", "def": "more", "all": True}])[0]
+        self.assertEqual([t["def"] for t in every if t["t"] == "更"], ["more", "more"])
+        self.assertNotIn("all", every[0])
+
+    def test_tokens_and_fix_together_are_rejected(self):
+        items = self.confirm_all_but("p0s0")
+        items["p0s0"] = {"tokens": self.drafted("p0s0"), "keep": ["雪莉"]}
+        result = self.write(self.output(**items))
+        self.assertTrue(any("not both" in e for e in result["errors"]), result["errors"])
+
+
+class CarriedAnnotationTests(unittest.TestCase):
+    """A word annotated in a validated chunk is pre-filled where it recurs in later chunks."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+        result = skill.prepare(
+            FIXTURES / "dictionary-gaps.txt", output_dir=self.fixture.root / "out",
+            work_root=self.fixture.root / "work", cedict=FIXTURES / "dictionary-gaps-cedict.txt",
+            hsk=self.fixture.hsk, chunk_size=2,
+        )
+        self.work_dir = Path(result["workDir"])
+        first = skill.draft(self.work_dir, 1)
+        name = {"t": "雪莉", "py": "Xuělì", "def": "female given name", "defSource": "contextual",
+                "basis": {"kind": "components",
+                          "note": "莉: used in the transliteration of female names"}}
+        output = []
+        for sentence_id in [s["id"] for s in json.loads(skill._chunk_path(
+                self.work_dir, 1, "input").read_text("utf-8"))["sentences"]]:
+            words = first["gapsToConfirm"].get(sentence_id, [])
+            item = {"id": sentence_id, "translation": "T.",
+                    "keep": [w for w in words if w != "雪莉"]}
+            if "雪莉" in words:
+                item["fix"] = [name]
+            output.append(item)
+        skill._chunk_path(self.work_dir, 1, "output").write_text(
+            json.dumps(output, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(skill.validate(self.work_dir, 1)["status"], "done")
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def chunk_with(self, word):
+        manifest = skill._load_manifest(self.work_dir)
+        for chunk in manifest["chunks"][1:]:
+            data = json.loads(skill._chunk_path(self.work_dir, chunk["number"], "input")
+                              .read_text("utf-8"))
+            for sentence in data["sentences"]:
+                if word in sentence["text"]:
+                    return chunk["number"], sentence["id"]
+        self.fail(f"{word} recurs in no later chunk")
+
+    def test_a_contextual_name_is_carried_and_confirms_its_gap(self):
+        number, sentence_id = self.chunk_with("雪莉")
+        result = skill.draft(self.work_dir, number)
+        line = next(line for line in result["review"] if line.startswith(sentence_id))
+        self.assertIn("C雪莉[Xuělì: female given name]", line)
+        self.assertNotIn("雪莉", result["gapsToConfirm"].get(sentence_id, []))
+        self.assertEqual(result["draftIssues"], [])
+
+    def test_a_kept_split_is_not_carried(self):
+        manifest = skill._load_manifest(self.work_dir)
+        carried = skill._carried_annotations(self.work_dir, manifest, 2)
+        self.assertEqual(list(carried), ["雪莉"])
+        self.assertNotIn("src", carried["雪莉"])
+        self.assertNotIn("k", carried["雪莉"])
 
 
 SINK_SENSE = {"def": "housing for the filter", "basis": {

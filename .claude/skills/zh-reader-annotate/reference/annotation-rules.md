@@ -36,3 +36,4 @@
 ## When validation fails
 - Read each error. Fix only the sentences it names, then rewrite the output file and validate again.
 - The most common cause is a `t` that does not reconstruct the sentence, such as a dropped punctuation mark, a full-width or half-width swap, or a simplified character in a traditional text. Copy `t` values from the input tokens rather than retyping them.
+- A `fix` that "matches no run of whole draft tokens" cuts through a draft token: the error lists the sentence's draft tokens, so widen the span to whole tokens (to rejoin 静文 from 静 + 文选, fix the span `静文选` with the tokens 静文 + 选).

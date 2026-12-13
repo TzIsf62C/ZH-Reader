@@ -446,7 +446,10 @@ def _unknown_token(text: str, lexicon: Lexicon) -> dict:
 
 
 def _segment_run(
-    tokens: list[dict], lexicon: Lexicon, glossary: Glossary | None
+    tokens: list[dict],
+    lexicon: Lexicon,
+    glossary: Glossary | None,
+    carried: dict[str, dict] | None = None,
 ) -> list[tuple[dict, str]]:
     """Re-segment a run of adjacent Chinese tokens into CC-CEDICT words and glossary terms.
 
@@ -454,7 +457,9 @@ def _segment_run(
     ("strong"); the rest (single characters and words missing from CC-CEDICT) are re-split
     into the fewest CC-CEDICT words, which rejoins 重+製 -> 重製 and splits 帶構 -> 帶 + 構成.
     A glossary term or override is preferred and may absorb whole strong words (麥克+勞德).
-    Marks: "" kept, "+" re-segmented, "G" glossary, "!" unknown.
+    A word annotated in an earlier chunk (`carried`, see _carried_annotations) is joined
+    the same way and takes that annotation.
+    Marks: "" kept, "+" re-segmented, "G" glossary, "C" carried, "!" unknown.
     """
     text = "".join(token["t"] for token in tokens)
     strong: dict[int, int] = {}  # start -> end of each kept dictionary word
@@ -516,6 +521,8 @@ def _segment_run(
             row = row_for(word)
             if row is not None:
                 options.append((end, 0.5, 0, _glossary_token(word, row, lexicon), "G"))
+            elif carried and word in carried and end - start > 1:
+                options.append((end, 0.5, 0, dict(carried[word]), "C"))
             if strong.get(start) == end:
                 options.append((end, 1.0, 0, _dictionary_token(word, lexicon), ""))
             elif end - start > 1 and lexicon.keys_for(word) and mergeable(start, end):
@@ -543,7 +550,10 @@ def _segment_run(
 
 
 def draft_sentence(
-    sentence: dict, lexicon: Lexicon, glossary: Glossary | None = None
+    sentence: dict,
+    lexicon: Lexicon,
+    glossary: Glossary | None = None,
+    carried: dict[str, dict] | None = None,
 ) -> list[tuple[dict, str]]:
     """Pre-filled (token, mark) pairs for one chunk-input sentence."""
     drafted: list[tuple[dict, str]] = []
@@ -553,7 +563,7 @@ def draft_sentence(
             run.append(token)
             continue
         if run:
-            drafted.extend(_segment_run(run, lexicon, glossary))
+            drafted.extend(_segment_run(run, lexicon, glossary, carried))
             run = []
         if token is not None:
             drafted.append(({"t": token["t"]}, ""))
@@ -605,27 +615,110 @@ def _review_line(token: dict, mark: str, lexicon: Lexicon, seen: set[str]) -> st
     return line + ("{" + " | ".join(others) + "}" if others else "")
 
 
+_CARRIED_FIELDS = ("t", "py", "def", "defSource", "basis", "inContext")
+
+
+def _carried_annotations(work_dir: Path, manifest: dict, number: int) -> dict[str, dict]:
+    """Annotations written in other validated chunks, to pre-fill the same word here.
+
+    A multi-character word glossed "contextual" or "unknown", or given an inContext sense,
+    keeps that annotation where it recurs, so names and terms are written once. One-character
+    words are left out: the same character is too often a different word elsewhere (本 as
+    "capital" in 回了本, "this" in 本身). The first annotation of a word wins.
+    """
+    carried: dict[str, dict] = {}
+    for chunk in manifest["chunks"]:
+        path = _chunk_path(work_dir, chunk["number"], "result")
+        if chunk["number"] == number or chunk["status"] != "done" or not path.is_file():
+            continue
+        for sentence in _read_json(path):
+            for token in sentence.get("tokens", []):
+                if token.get("p") or len(token.get("t", "")) < 2 or token["t"] in carried:
+                    continue
+                if token.get("defSource") in ("contextual", "unknown") or token.get("inContext"):
+                    kept = {key: token[key] for key in _CARRIED_FIELDS if key in token}
+                    if kept.get("defSource") == "dictionary":
+                        del kept["defSource"]
+                    carried[token["t"]] = kept
+    return carried
+
+
+def _token_spans(tokens: list[dict]) -> list[tuple[int, int]]:
+    """Character offsets (start, end) of each token in the sentence its texts join to."""
+    spans, position = [], 0
+    for token in tokens:
+        spans.append((position, position + len(token["t"])))
+        position += len(token["t"])
+    return spans
+
+
+def _gap_spans(sentence: dict) -> list[tuple[str, int, int]]:
+    """(word, start, end) of each multi-character gap word in a chunk-input sentence."""
+    spans = []
+    for token, (start, end) in zip(sentence["tokens"], _token_spans(sentence["tokens"])):
+        if "candidates" in token and token["candidates"] is None and end - start > 1:
+            spans.append((token["t"], start, end))
+    return spans
+
+
+def _covered_gaps(sentence: dict, ranges: list[tuple[int, int]]) -> set[str]:
+    """Gap words of a sentence that lie wholly inside one of `ranges`."""
+    return {
+        word for word, start, end in _gap_spans(sentence)
+        if any(first <= start and end <= last for first, last in ranges)
+    }
+
+
+def _missed_carried_words(
+    sentence: dict, pairs: list[tuple[dict, str]], carried: dict[str, dict]
+) -> list[str]:
+    """Carried words in a sentence that the draft could not make one token (jieba joined
+    an edge to a neighbor: 静 / 文选), so the sentence needs a written fix."""
+    joined = {token["t"] for token, mark in pairs if mark == "C"}
+    return [
+        f'{sentence["id"]}: "{word}", annotated in an earlier chunk, is in the text but not '
+        'one token in the draft. If the text uses it, add a "fix" that makes it one token.'
+        for word in carried
+        if word in sentence["text"] and word not in joined
+    ]
+
+
 def draft(work_dir: Path, number: int) -> dict:
     """Write a pre-filled annotation for a chunk to its draft file, and a review of it.
 
     The draft has every token's pinyin and a first gloss, gap words split into CC-CEDICT
-    words, and glossary terms joined. A sentence in the chunk output that omits "tokens"
-    takes the draft's tokens at validation, so only translations and fixes need writing.
+    words, glossary terms joined, and words annotated in earlier chunks carried over. A
+    sentence in the chunk output that omits "tokens" takes the draft's tokens at validation,
+    with any "fix" applied, so only translations and fixes need writing.
     """
     manifest = _load_manifest(work_dir)
     if not any(chunk["number"] == number for chunk in manifest["chunks"]):
         raise SkillError(f"Chunk {number} does not exist.")
     lexicon = _lexicon(manifest)
     glossary = _glossary(manifest, lexicon)
+    carried = _carried_annotations(work_dir, manifest, number)
     chunk_input = _read_json(_chunk_path(work_dir, number, "input"))
     drafted = []
     review = []
     missed: list[str] = []
+    to_confirm: dict[str, list[str]] = {}
     seen: set[str] = set()
     for sentence in chunk_input["sentences"]:
-        pairs = draft_sentence(sentence, lexicon, glossary)
+        pairs = draft_sentence(sentence, lexicon, glossary, carried)
         missed.extend(_missed_glossary_terms(sentence, pairs, lexicon, glossary))
-        drafted.append({"id": sentence["id"], "tokens": [token for token, _ in pairs]})
+        missed.extend(_missed_carried_words(sentence, pairs, carried))
+        tokens = [token for token, _ in pairs]
+        carried_ranges = [
+            span for span, (_, mark) in zip(_token_spans(tokens), pairs) if mark == "C"
+        ]
+        confirmed = sorted(_covered_gaps(sentence, carried_ranges))
+        item: dict[str, Any] = {"id": sentence["id"], "tokens": tokens}
+        if confirmed:
+            item["confirmed"] = confirmed
+        drafted.append(item)
+        open_gaps = [word for word in _gap_words(sentence) if word not in confirmed]
+        if open_gaps:
+            to_confirm[sentence["id"]] = open_gaps
         review.append(
             f"{sentence['id']} {json.dumps(sentence['text'].strip(), ensure_ascii=False)}\n  "
             + " ".join(_review_line(token, mark, lexicon, seen) for token, mark in pairs)
@@ -633,7 +726,8 @@ def draft(work_dir: Path, number: int) -> dict:
     path = _chunk_path(work_dir, number, "draft")
     _write_json(path, drafted)
     # The draft must pass validation apart from translations; report what does not.
-    checked = [{**item, "translation": "-"} for item in drafted]
+    checked = [{"id": item["id"], "tokens": item["tokens"], "translation": "-"}
+               for item in drafted]
     issues = check_chunk_output(
         chunk_input, checked, lexicon,
         (work_dir / "source.txt").read_text(encoding="utf-8"), glossary,
@@ -642,10 +736,11 @@ def draft(work_dir: Path, number: int) -> dict:
         "chunk": number,
         "draft": str(path),
         "output": str(_chunk_path(work_dir, number, "output")),
-        "marks": '"+" re-segmented, "G" glossary, "!" unknown, {..} other readings',
+        "marks": '"+" re-segmented, "G" glossary, "C" carried from an earlier chunk, '
+                 '"!" unknown, {..} other readings',
         "gaps": [gap["word"] for gap in chunk_input.get("gaps", [])],
         "review": review,
-        "needsTokens": _gap_sentence_ids(chunk_input),
+        "gapsToConfirm": to_confirm,
         "draftIssues": issues + missed,
     }
 
@@ -656,52 +751,158 @@ def _gap_words(sentence: dict) -> list[str]:
     A one-character gap is drafted "unknown" (or from the glossary), which is never wrong;
     a longer one is split into dictionary words, which is often wrong (雪莉 -> 雪 + 莉).
     """
-    words: list[str] = []
-    for token in sentence["tokens"]:
+    return list(dict.fromkeys(word for word, _, _ in _gap_spans(sentence)))
+
+
+_FIX_CONTROLS = ("n", "all")
+
+
+def _apply_fixes(
+    sentence_id: str, tokens: list[dict], fixes: Any
+) -> tuple[list[dict], list[tuple[int, int]], list[str]]:
+    """Apply a sentence's "fix" list to its draft tokens.
+
+    Each fix replaces a run of whole draft tokens: {"span": text, "tokens": [...]}, whose
+    tokens must join to the span, or the short form {"t": text, "py", "def", ...}, which
+    replaces the run joining to "t" with that one token (a changed reading, or a merge such
+    as 静 + 文 -> 静文). A span found more than once needs "n" (1 for the first) or
+    "all": true. Fixes apply in order, each to the tokens the previous ones left.
+    Returns (tokens, the character ranges the fixes replaced, errors).
+    """
+    if not isinstance(fixes, list):
+        return tokens, [], [f'{sentence_id}: "fix" must be a list of objects.']
+    ranges: list[tuple[int, int]] = []
+    errors: list[str] = []
+    for fix in fixes:
+        if not isinstance(fix, dict) or not ("span" in fix or "t" in fix):
+            errors.append(f'{sentence_id}: each fix needs "span" and "tokens", or "t": {fix!r}')
+            continue
+        if "span" in fix:
+            span, replacement = fix["span"], fix.get("tokens")
+        else:
+            span = fix["t"]
+            replacement = [{key: value for key, value in fix.items() if key not in _FIX_CONTROLS}]
         if (
-            "candidates" in token
-            and token["candidates"] is None
-            and len(token["t"]) > 1
-            and token["t"] not in words
+            not isinstance(span, str) or not span
+            or not isinstance(replacement, list)
+            or not all(isinstance(token, dict) and isinstance(token.get("t"), str)
+                       for token in replacement)
         ):
-            words.append(token["t"])
-    return words
-
-
-def _gap_sentence_ids(chunk_input: dict) -> list[str]:
-    return [sentence["id"] for sentence in chunk_input["sentences"] if _gap_words(sentence)]
+            errors.append(f'{sentence_id}: malformed fix {fix!r}')
+            continue
+        if "".join(token["t"] for token in replacement) != span:
+            errors.append(
+                f'{sentence_id}: the tokens of the fix for "{span}" join to '
+                f'"{"".join(token["t"] for token in replacement)}", not to the span.'
+            )
+            continue
+        spans = _token_spans(tokens)
+        matches = []  # (first token, one past the last token) of each run joining to span
+        for first in range(len(tokens)):
+            text, last = "", first
+            while last < len(tokens) and len(text) < len(span):
+                text += tokens[last]["t"]
+                last += 1
+            if text == span:
+                matches.append((first, last))
+        if not matches:
+            shown = " | ".join(token["t"] for token in tokens)
+            errors.append(
+                f'{sentence_id}: fix "{span}" matches no run of whole draft tokens. A span '
+                f"starts and ends on token edges; widen it to whole tokens. Draft tokens: {shown}"
+            )
+            continue
+        if fix.get("all") is True:
+            chosen = matches
+        elif "n" in fix:
+            n = fix["n"]
+            if not isinstance(n, int) or not 1 <= n <= len(matches):
+                errors.append(
+                    f'{sentence_id}: fix "{span}" has n={n!r}, but the span occurs '
+                    f"{len(matches)} time(s)."
+                )
+                continue
+            chosen = [matches[n - 1]]
+        elif len(matches) > 1:
+            errors.append(
+                f'{sentence_id}: fix "{span}" occurs {len(matches)} times; add "n" '
+                '(1 for the first) or "all": true.'
+            )
+            continue
+        else:
+            chosen = matches
+        for first, last in reversed(chosen):
+            ranges.append((spans[first][0], spans[last - 1][1]))
+            tokens = tokens[:first] + [dict(token) for token in replacement] + tokens[last:]
+    return tokens, ranges, errors
 
 
 def _with_draft_tokens(
     work_dir: Path, number: int, output: Any, chunk_input: dict
 ) -> tuple[Any, list[str]]:
-    """Fill sentences written without "tokens" from the chunk's draft, if there is one.
+    """Fill sentences written without "tokens" from the chunk's draft, applying any "fix".
 
-    Returns (output, errors). A sentence with a dictionary gap must have its tokens written:
-    the draft's split of a gap word is a guess, and taking it unread would present the
-    split's glosses as dictionary facts. Such a sentence is still filled, so the rest of
-    the chunk is checked in the same pass, but the errors fail validation.
+    Returns (output, errors). The draft's split of a gap word is a guess, and taking it
+    unread would present the split's glosses as dictionary facts, so each multi-character
+    gap word must be confirmed: by written "tokens", by a fix whose span covers it, by
+    naming it in "keep" when the draft's split is right, or by a carried annotation (see
+    _carried_annotations). Unconfirmed sentences are still filled, so the rest of the chunk
+    is checked in the same pass, but the errors fail validation.
     """
     path = _chunk_path(work_dir, number, "draft")
     # check_chunk_output also accepts {"sentences": [...]}.
     if isinstance(output, dict) and isinstance(output.get("sentences"), list):
         output = output["sentences"]
-    if not isinstance(output, list) or not path.is_file():
+    if not isinstance(output, list):
         return output, []
-    drafted = {item["id"]: item["tokens"] for item in _read_json(path)}
-    gaps = {sentence["id"]: _gap_words(sentence) for sentence in chunk_input["sentences"]}
+    drafted = (
+        {item["id"]: item for item in _read_json(path)} if path.is_file() else {}
+    )
+    sentences = {sentence["id"]: sentence for sentence in chunk_input["sentences"]}
     filled, errors = [], []
     for item in output:
-        if isinstance(item, dict) and "tokens" not in item and item.get("id") in drafted:
-            if gaps.get(item["id"]):
-                words = ", ".join(gaps[item["id"]])
+        if not isinstance(item, dict) or "tokens" in item or item.get("id") not in sentences:
+            if isinstance(item, dict) and "tokens" in item and ("fix" in item or "keep" in item):
                 errors.append(
-                    f"{item['id']}: has dictionary gaps ({words}), so its tokens must be "
-                    "written, not taken from the draft. Keep the draft's split only where "
-                    'it is right; otherwise gloss the gap word "contextual" or "unknown".'
+                    f'{item.get("id")}: give either "tokens" or "fix"/"keep", not both.'
                 )
-            item = {**item, "tokens": drafted[item["id"]]}
-        filled.append(item)
+            filled.append(item)
+            continue
+        sentence_id = item["id"]
+        if sentence_id not in drafted:
+            if "fix" in item or "keep" in item:
+                errors.append(f'{sentence_id}: "fix" and "keep" need the draft; run draft first.')
+            filled.append(item)
+            continue
+        tokens, ranges, fix_errors = _apply_fixes(
+            sentence_id, drafted[sentence_id]["tokens"], item.get("fix", [])
+        )
+        errors.extend(fix_errors)
+        gaps = _gap_words(sentences[sentence_id])
+        keep = item.get("keep", [])
+        if not isinstance(keep, list) or not all(isinstance(word, str) for word in keep):
+            errors.append(f'{sentence_id}: "keep" must be a list of gap words.')
+            keep = []
+        for word in keep:
+            if word not in gaps:
+                errors.append(
+                    f'{sentence_id}: "keep" names "{word}", which is not one of its gap words '
+                    f"({', '.join(gaps) or 'none'})."
+                )
+        confirmed = (
+            set(keep)
+            | set(drafted[sentence_id].get("confirmed", []))
+            | _covered_gaps(sentences[sentence_id], ranges)
+        )
+        open_gaps = [word for word in gaps if word not in confirmed]
+        if open_gaps:
+            errors.append(
+                f"{sentence_id}: dictionary gaps not confirmed ({', '.join(open_gaps)}). For each, "
+                'add a "fix" whose span covers it (a contextual or unknown token, or a better '
+                'split), or name it in "keep" if the draft\'s split is right.'
+            )
+        filled.append({key: value for key, value in item.items() if key not in ("fix", "keep")}
+                      | {"tokens": tokens})
     return filled, errors
 
 
