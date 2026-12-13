@@ -57,39 +57,50 @@ export function sourceDetail(p: DefProvenance): SourceDetail | null {
 }
 
 /**
+ * The provenance of one occurrence: the token's own when it has one (a word can be glossed
+ * from the glossary in one sentence and from the dictionary in another), else the word's.
+ */
+export function provenanceOf(token: Token, entry: WordEntry): DefProvenance {
+  return token.defSource ? token : entry
+}
+
+/**
  * How to display the definition of one tapped token.
  *
- * The token holds the gloss written for this occurrence; the word entry holds the dictionary
- * definition (the placeholder for contextual, glossary and unknown words) and, in annotated
- * files, the definition source.
+ * The token holds the gloss written for this occurrence and, in annotated files, its source;
+ * the word entry holds the dictionary definition (the placeholder for words missing from the
+ * dictionary) and a word-level source, used when the token has none.
  */
 export function describeDefinition(token: Token, entry: WordEntry): DefinitionView {
   const shown = token.def ?? entry.def
   const def = isUsable(shown) ? shown : null
   const dictionaryDef =
     isUsable(entry.def) && token.def && token.def !== entry.def ? entry.def : null
+  const provenance = provenanceOf(token, entry)
 
-  if (!entry.defSource) {
+  if (!provenance.defSource) {
     const label = token.src === 'claude' ? 'Claude' : token.src === 'local' ? 'Local' : null
     return { source: null, label, def, dictionaryDef, detail: null }
   }
-  // A contextual or glossary word whose occurrence has no gloss (a chunk that fell back to
-  // local annotation) is unknown here, not labeled with a source it doesn't show.
-  const source: DefSource = def === null ? 'unknown' : entry.defSource
+  // An occurrence with no gloss (a chunk that fell back to local annotation) is unknown here,
+  // not labeled with a source it doesn't show.
+  const source: DefSource = def === null ? 'unknown' : provenance.defSource
   return {
     source,
     label: SOURCE_LABELS[source],
     def: source === 'unknown' ? null : def,
-    dictionaryDef: source === 'dictionary' ? dictionaryDef : null,
-    detail: source === entry.defSource ? sourceDetail(entry) : null,
+    // A glossary override of a dictionary word still shows the dictionary sense beside it.
+    dictionaryDef: source === 'dictionary' || source === 'glossary' ? dictionaryDef : null,
+    detail: source === provenance.defSource ? sourceDetail(provenance) : null,
   }
 }
 
 /** The provenance to save with a vocab entry, matching what the panel showed. */
-export function vocabProvenance(view: DefinitionView, entry: WordEntry): DefProvenance {
+export function vocabProvenance(view: DefinitionView, token: Token, entry: WordEntry): DefProvenance {
   if (!view.source) return {}
+  const provenance = provenanceOf(token, entry)
   const out: DefProvenance = { defSource: view.source }
-  if (view.source === 'contextual' && entry.basis) out.basis = { ...entry.basis }
-  if (view.source === 'glossary' && entry.glossary) out.glossary = { ...entry.glossary }
+  if (view.source === 'contextual' && provenance.basis) out.basis = { ...provenance.basis }
+  if (view.source === 'glossary' && provenance.glossary) out.glossary = { ...provenance.glossary }
   return out
 }

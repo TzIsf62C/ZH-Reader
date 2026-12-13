@@ -52,6 +52,24 @@ describe('schema validation', () => {
     expect(res.data.words['叽萌']).not.toHaveProperty('glossary')
   })
 
+  it('keeps valid token provenance and drops malformed token provenance', () => {
+    const raw = JSON.parse(
+      readFileSync(new URL('../../e2e/fixtures/def-sources.json', import.meta.url), 'utf8'),
+    )
+    const [me, go, gazette] = raw.paragraphs[0].sentences[0].tokens
+    Object.assign(me, { defSource: 'dictionary' })
+    Object.assign(go, { defSource: 'guess', basis: { kind: 'components', note: 'x' } })
+    Object.assign(gazette, { defSource: 'glossary', glossary: { file: 'totk.tsv', source: 'derived' } })
+    const res = validateTextFile(raw)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const [okMe, okGo, okGazette] = res.data.paragraphs[0].sentences[0].tokens
+    expect(okMe.defSource).toBe('dictionary')
+    expect(okGo).not.toHaveProperty('defSource')
+    expect(okGo).not.toHaveProperty('basis')
+    expect(okGazette.glossary).toEqual({ file: 'totk.tsv', source: 'derived' })
+  })
+
   it('rejects non-objects and missing paragraphs', () => {
     expect(validateTextFile(null).ok).toBe(false)
     expect(validateTextFile({ ...load('sample-simplified.json'), paragraphs: [] }).ok).toBe(false)

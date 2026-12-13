@@ -52,7 +52,13 @@ A word token may also carry `defSource` (`dictionary`, `contextual`, `glossary` 
 
 ## Assembled output (schema-v1 addendum)
 
-The scripts move these fields from the tokens to the `words` map, so tokens keep the plain v1 shape. In skill output every word entry has an optional `defSource`. Contextual entries also have `basis`, and glossary entries have `glossary: {"file", "source"}` (the glossary's file name and the row's source URL or `derived`). The entry's `def` is the dictionary field: for `contextual`, `glossary` and `unknown` entries it stays `[definition unavailable]`, and the gloss is on the tokens. The reader shows `defSource` as the definition's source label, with the basis note or glossary source on demand. A reader that doesn't know these fields ignores them. API-mode output does not include them.
+Each word token keeps these fields in the assembled file, because occurrences of one word can come from different sources (an `override` glossed from the glossary in one sentence and from CC-CEDICT in another). The scripts add `glossary: {"file", "source"}` to glossary tokens (the glossary's file name and the row's source URL or `derived`), and `dictionary` or `unknown` to tokens of chunks that fell back to local annotation.
+
+Every word entry in the `words` map also gets a word-level `defSource`, describing its `def`:
+- `dictionary` for a word in CC-CEDICT, whose `def` is the dictionary definition, even when some occurrences are glossed from a glossary override.
+- Otherwise `glossary` (with the first occurrence's `glossary` marker) if any occurrence is glossary, then `contextual` (with the first `basis`), then `unknown`. These entries keep `def: "[definition unavailable]"`.
+
+The reader shows the tapped token's `defSource` as the definition's source label, with the basis note or glossary source on demand. It falls back to the entry's provenance for files whose tokens have none. A reader that doesn't know these fields ignores them. API-mode output does not include them.
 
 ## Validation (`validate.py`)
 

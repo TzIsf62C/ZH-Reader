@@ -178,7 +178,7 @@ Every row has a `kind`:
 | G2 | **Segmentation.** Every `term` and `override` row is added to jieba's user dictionary before segmentation (`jieba.add_word` with a high frequency), so terms come out as single tokens. `name` rows are not added. |
 | G3 | **Candidates.** A `term` that is not in CC-CEDICT, or any `override`, gets `candidates` built from its row and a `glossary: {"file", "source"}` marker in the chunk input. It no longer appears in `gaps`. For a `term`, CC-CEDICT still wins when the string is in both. |
 | G4 | **Definition source.** A new `defSource` value, `glossary`. The token's `def` must share a word or four-letter stem with the row's `english`, the same rule as dictionary glosses. No `basis` is allowed. The validator accepts `glossary` for an `override` even though the string is in CC-CEDICT. A glossary `term` (not in CC-CEDICT) or `override` tagged `contextual` or `unknown` is rejected, so glossary glosses are always labeled as such. |
-| G5 | **Provenance.** The `words` entry keeps `def: "[definition unavailable]"` (as contextual entries do, since that field is the dictionary definition) plus `defSource: "glossary"` and `glossary: {"file", "source"}`. `file` is the glossary's file name, not its path. The reader shows the source (see Reader display). |
+| G5 | **Provenance.** Each glossary token keeps `defSource: "glossary"` and `glossary: {"file", "source"}`; `file` is the glossary's file name, not its path. The `words` entry of a word missing from CC-CEDICT keeps `def: "[definition unavailable]"` with `defSource: "glossary"` and the marker. An `override` of a CC-CEDICT word keeps its dictionary entry, since other occurrences may use the dictionary sense (changed 2026-12-12: provenance moved from the word to each token). The reader shows the source (see Reader display). |
 | G6 | **Report.** `definitionSources` gains a `glossary` count, and a `glossaryTerms` list gives each matched term with its file and source. |
 | G7 | **Gap harvest.** A new `gaps` command lists every gap word across the whole text with its frequency and one example sentence. It runs locally, so the user sees what to add to the glossary before spending tokens on annotation. It runs after G2, so known terms are already joined; without that step most gaps are fragments of split names (see Findings). |
 | G8 | **Translation names.** Each chunk input gets a `names` list: every `name` row (and every `term`) whose string occurs in the chunk, with its `english`. Claude uses these in sentence translations. They do not change tokens. |
@@ -253,20 +253,21 @@ The workflow was tested by hand, before any code existed, on a QuestFern walkthr
 
 ### Reader display (resolved 2026-11-23)
 
-The reader's word panel labels every definition with its source, read from the `words` entry's `defSource`:
+The reader's word panel labels every definition with its source, read from the tapped token's `defSource`, or from the `words` entry's when the token has none (files assembled before 2026-12-12):
 
 | `defSource` | Badge | Definition shown | On demand |
 |---|---|---|---|
 | `dictionary` | Dictionary | The token's gloss, plus "Dictionary: …" when the entry's definition differs | — |
 | `contextual` | Contextual | The token's gloss | "Why?": the basis kind in plain words and its note |
-| `glossary` | Glossary | The token's gloss | "Source": the glossary file name and the row's source (a link for http(s) URLs, "derived" otherwise) |
+| `glossary` | Glossary | The token's gloss, plus "Dictionary: …" for an override of a CC-CEDICT word | "Source": the glossary file name and the row's source (a link for http(s) URLs, "derived" otherwise) |
 | `unknown` | Unknown | "No definition found" | — |
 | absent (API mode, older files) | Claude / Local, as before | The token's gloss, plus "Dictionary: …" when different | — |
 
 - The entry's `def` is never shown as a dictionary definition when it is the placeholder.
 - An occurrence of a contextual or glossary word that has no gloss (a chunk that fell back to local annotation) is shown as Unknown.
 - Provenance never fails an import: an unrecognized `defSource`, or a malformed `basis` or `glossary`, is dropped and the word displays as in files without provenance.
-- Saved vocab records the source shown (`defSource`, plus `basis` or `glossary`) and shows the same badge and detail.
+- Saved vocab records the source shown for the occurrence that was tapped (`defSource`, plus `basis` or `glossary`) and shows the same badge and detail.
+- `definitionSources` in the report counts words by the sources their tokens use, so a word used with two sources counts under both.
 - The Tears of the Kingdom walkthrough from the first test keeps its 53 glossary names as `contextual`; their notes ("TotK glossary: <English>, source <url>") show under "Why?". The reader does not parse those notes. Re-running the text with `--glossary` (milestone 8) replaces them with `glossary` entries.
 
 ### Decisions (2026-11-23)

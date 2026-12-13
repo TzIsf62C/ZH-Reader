@@ -61,7 +61,7 @@ Component evidence alone does not make a gloss safe. 叽萌 has dictionary parts
 
 - Change or replace a dictionary word's definition. Validation rejects a dictionary gloss that shares no word (or four-letter stem) with its CC-CEDICT senses, and lists the senses to choose from.
 - Mark a dictionary word `contextual` or `unknown`, or a missing word `dictionary`.
-- Present a guess as a dictionary fact. Contextual glosses are kept separate: the assembled `words` entry keeps `def: "[definition unavailable]"`, `defSource: "contextual"` and the `basis`. The report lists identified referents first, then other contextual glosses, for review.
+- Present a guess as a dictionary fact. Contextual glosses are kept separate: each token keeps its own `defSource` and `basis`, and the assembled `words` entry keeps `def: "[definition unavailable]"`. The report lists identified referents first, then other contextual glosses, for review.
 
 ## Examples
 

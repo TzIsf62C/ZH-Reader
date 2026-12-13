@@ -87,7 +87,7 @@ export function InfoPanel({
                 entry,
                 py: token.py,
                 def: view.def ?? undefined,
-                provenance: vocabProvenance(view, entry),
+                provenance: vocabProvenance(view, token, entry),
               })
             }}
           >

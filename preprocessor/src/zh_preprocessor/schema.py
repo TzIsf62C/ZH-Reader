@@ -5,8 +5,11 @@ from typing import Any
 SCHEMA_VERSION = 1
 WORD_TOKEN_SOURCE = {"claude", "local"}
 UNAVAILABLE = "[definition unavailable]"
-# Optional word-entry provenance (schema-v1 addendum, written by the skill). The reader shows
-# it as the definition's source and falls back to its plain display when it is absent.
+# Optional definition provenance (schema-v1 addendum, written by the skill). Each word token
+# can carry the source of its own gloss, since occurrences of one word can differ (an override
+# glossed from the glossary in one sentence and from CC-CEDICT in another). The word entry
+# carries a word-level source for its def. The reader shows the token's source, falls back to
+# the entry's, and to its plain display when both are absent.
 DEF_SOURCES = ("dictionary", "contextual", "glossary", "unknown")
 BASIS_KINDS = ("components", "transparent_compound", "sentence_context", "identified_referent")
 
@@ -27,22 +30,49 @@ def _provenance_errors(key: str, entry: dict) -> list[str]:
         # The entry def is the dictionary field; contextual and glossary glosses live on
         # the tokens only.
         errors.append(f'{source.capitalize()} word entry "{key}" must keep the def "{UNAVAILABLE}".')
-    if source == "contextual":
-        basis = entry.get("basis")
-        if (
-            not isinstance(basis, dict)
-            or basis.get("kind") not in BASIS_KINDS
-            or not isinstance(basis.get("note"), str)
-            or not basis["note"].strip()
-        ):
-            errors.append(f'Contextual word entry "{key}" has a missing or invalid basis.')
-    if source == "glossary":
-        marker = entry.get("glossary")
-        if not isinstance(marker, dict) or not all(
-            isinstance(marker.get(field), str) and marker[field].strip()
-            for field in ("file", "source")
-        ):
-            errors.append(f'Glossary word entry "{key}" has a missing or invalid glossary marker.')
+    if source == "contextual" and not _basis_ok(entry.get("basis")):
+        errors.append(f'Contextual word entry "{key}" has a missing or invalid basis.')
+    if source == "glossary" and not _marker_ok(entry.get("glossary")):
+        errors.append(f'Glossary word entry "{key}" has a missing or invalid glossary marker.')
+    return errors
+
+
+def _marker_ok(marker: Any) -> bool:
+    return isinstance(marker, dict) and all(
+        isinstance(marker.get(field), str) and marker[field].strip() for field in ("file", "source")
+    )
+
+
+def _basis_ok(basis: Any) -> bool:
+    return (
+        isinstance(basis, dict)
+        and basis.get("kind") in BASIS_KINDS
+        and isinstance(basis.get("note"), str)
+        and bool(basis["note"].strip())
+    )
+
+
+def _token_provenance_errors(token: dict, where: str) -> list[str]:
+    """Rules for a word token's own provenance; its def is the gloss written for it."""
+    if "defSource" not in token:
+        extra = [field for field in ("basis", "glossary") if field in token]
+        return [f"{where} has a {extra[0]} without defSource."] if extra else []
+    source = token["defSource"]
+    if source not in DEF_SOURCES:
+        return [f"{where} has an invalid defSource."]
+    errors = []
+    if source != "contextual" and "basis" in token:
+        errors.append(f"{where} has a basis but is not contextual.")
+    if source != "glossary" and "glossary" in token:
+        errors.append(f"{where} has a glossary marker but is not glossary.")
+    if source == "unknown" and token.get("def") != UNAVAILABLE:
+        errors.append(f'{where} is unknown, so its def must be "{UNAVAILABLE}".')
+    if source != "unknown" and token.get("def") == UNAVAILABLE:
+        errors.append(f"{where} is {source} but has no definition.")
+    if source == "contextual" and not _basis_ok(token.get("basis")):
+        errors.append(f"{where} is contextual but has a missing or invalid basis.")
+    if source == "glossary" and not _marker_ok(token.get("glossary")):
+        errors.append(f"{where} is glossary but has a missing or invalid glossary marker.")
     return errors
 
 
@@ -80,6 +110,7 @@ def validate_text_file(data: Any) -> list[str]:
     sentence_ids: set[str] = set()
     observed_counts: dict[str, int] = {}
     token_defs: dict[str, list[Any]] = {}
+    token_sources: dict[str, set[str]] = {}
     for paragraph_index, paragraph in enumerate(paragraphs):
         if not isinstance(paragraph, dict) or not isinstance(paragraph.get("sentences"), list):
             errors.append(f"Paragraph {paragraph_index} is malformed.")
@@ -116,8 +147,13 @@ def validate_text_file(data: Any) -> list[str]:
                     errors.append(f'Word token "{token["t"]}" in {sentence_id} has no definition.')
                 if token.get("src") not in WORD_TOKEN_SOURCE:
                     errors.append(f'Word token "{token["t"]}" in {sentence_id} has an invalid source.')
+                errors.extend(
+                    _token_provenance_errors(token, f'Word token "{token["t"]}" in {sentence_id}')
+                )
                 observed_counts[key] = observed_counts.get(key, 0) + 1
                 token_defs.setdefault(key, []).append(token.get("def"))
+                if token.get("defSource") in DEF_SOURCES:
+                    token_sources.setdefault(key, set()).add(token["defSource"])
 
     for key, entry in words.items():
         if (
@@ -137,6 +173,12 @@ def validate_text_file(data: Any) -> list[str]:
             definition != UNAVAILABLE for definition in token_defs.get(key, ())
         ):
             errors.append(f'Unknown word "{key}" has a token with a definition.')
+        if "dictionary" in token_sources.get(key, ()) and entry.get("defSource") not in (
+            None,
+            "dictionary",
+        ):
+            # A dictionary gloss needs the dictionary definition on its word entry.
+            errors.append(f'Word "{key}" has a dictionary token but its entry is not dictionary.')
         if entry["countInText"] != observed_counts.get(key, 0):
             errors.append(f'Word entry "{key}" has an incorrect countInText.')
     if set(words) != set(observed_counts):

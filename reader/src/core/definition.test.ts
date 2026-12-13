@@ -110,10 +110,62 @@ describe('sourceUrl', () => {
 describe('vocabProvenance', () => {
   it('saves what the panel showed', () => {
     const data = fixture()
-    const save = (k: string) => vocabProvenance(view(k, data), data.words[k])
+    const save = (k: string) => vocabProvenance(view(k, data), tokenFor(data, k), data.words[k])
     expect(save('滤水器')).toEqual({ defSource: 'contextual', basis: data.words['滤水器'].basis })
     expect(save('白诘报社')).toEqual({ defSource: 'glossary', glossary: data.words['白诘报社'].glossary })
     expect(save('我')).toEqual({ defSource: 'dictionary' })
     expect(save('叽萌')).toEqual({ defSource: 'unknown' })
+  })
+})
+
+describe('per-token sources', () => {
+  // 雙子 is a glossary override: "Dueling Peaks" in the game, "Gemini (star sign)" in CC-CEDICT.
+  const marker = { file: 'totk.tsv', source: 'derived' }
+  const entry: WordEntry = {
+    simp: '双子', trad: '雙子', py: 'Shuāngzǐ', def: 'Gemini (star sign)', countInText: 2, hsk: null,
+    defSource: 'dictionary',
+  }
+  const place: Token = {
+    t: '雙子', k: '双子', py: 'Shuāngzǐ', def: 'Dueling Peaks (place)', src: 'claude',
+    defSource: 'glossary', glossary: marker,
+  }
+  const sign: Token = {
+    t: '雙子', k: '双子', py: 'Shuāngzǐ', def: 'Gemini (star sign)', src: 'claude', defSource: 'dictionary',
+  }
+
+  it('labels each occurrence with its own source', () => {
+    expect(describeDefinition(place, entry)).toEqual({
+      source: 'glossary',
+      label: 'Glossary',
+      def: 'Dueling Peaks (place)',
+      dictionaryDef: 'Gemini (star sign)',
+      detail: { kind: 'glossary', file: 'totk.tsv', source: 'derived', url: null },
+    })
+    expect(describeDefinition(sign, entry)).toEqual({
+      source: 'dictionary',
+      label: 'Dictionary',
+      def: 'Gemini (star sign)',
+      dictionaryDef: null,
+      detail: null,
+    })
+  })
+
+  it('saves the provenance of the occurrence that was tapped', () => {
+    expect(vocabProvenance(describeDefinition(place, entry), place, entry)).toEqual({
+      defSource: 'glossary',
+      glossary: marker,
+    })
+    expect(vocabProvenance(describeDefinition(sign, entry), sign, entry)).toEqual({ defSource: 'dictionary' })
+  })
+
+  it('keeps a contextual occurrence of a word whose entry is glossary', () => {
+    const word: WordEntry = { ...entry, simp: '叽萌', trad: '嘰萌', def: UNAVAILABLE, defSource: 'glossary', glossary: marker }
+    const basis = { kind: 'sentence_context', note: '朋友笑着说' }
+    const early: Token = { t: '嘰萌', k: '叽萌', py: 'jīméng', def: 'cute (slang)', src: 'claude', defSource: 'contextual', basis }
+    expect(describeDefinition(early, word)).toMatchObject({
+      source: 'contextual',
+      dictionaryDef: null,
+      detail: { kind: 'basis', note: '朋友笑着说' },
+    })
   })
 })
