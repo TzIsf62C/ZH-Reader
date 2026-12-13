@@ -1268,6 +1268,80 @@ class TraditionalKeyTests(unittest.TestCase):
         self.assertEqual(self.lexicon.word_entry("张", "Zhāng")["def"], "surname Zhang")
 
 
+    def test_sentence_initial_capital_does_not_make_a_name(self):
+        def annotate(py):
+            return lambda sentence: ("", [
+                {"t": "张", "k": "张", "py": py, "def": "x", "src": "claude"},
+                {"t": "笑", "k": "笑", "py": "xiào", "def": "to laugh", "src": "claude"},
+            ], {})
+
+        data, _, _ = build_text_file("张笑", "Sample", "simp", annotate("Zhāng"), self.lexicon)
+        self.assertEqual(data["words"]["张"]["def"], "sheet of paper; classifier for flat objects")
+
+        def name_later(sentence):
+            return "", [
+                {"t": "笑", "k": "笑", "py": "Xiào", "def": "to laugh", "src": "claude"},
+                {"t": "张", "k": "张", "py": "Zhāng", "def": "Zhang", "src": "claude"},
+            ], {}
+
+        data, _, _ = build_text_file("笑张", "Sample", "simp", name_later, self.lexicon)
+        self.assertEqual(data["words"]["张"]["def"], "surname Zhang")
+
+    def test_word_entry_keeps_a_key_missing_from_cedict(self):
+        # 砲彈 is a CC-CEDICT traditional headword, but a words-map key of 砲彈 is not 炮弹.
+        entry = self.lexicon.word_entry("砲彈")
+        self.assertEqual(entry["simp"], "砲彈")
+        self.assertEqual(entry["def"], "[definition unavailable]")
+        self.assertEqual(self.lexicon.word_entry("炮弹")["def"], "artillery shell")
+
+    def test_traditional_glossary_term_matches_its_simplified_token(self):
+        path = self.fixture.root / "terms.tsv"
+        path.write_text("接著\toverride\tjiē zhe\tFollow-up Strike\tnote\tderived\n", "utf-8")
+        glossary = Glossary([path], self.lexicon.key)
+        self.assertIsNotNone(glossary.get("接着"))
+        chunk = {"sentences": [{"id": "p0s0", "text": "他接着笑"}]}
+        output = [{"id": "p0s0", "translation": "x", "tokens": [
+            {"t": "他", "py": "tā", "def": "he"},
+            {"t": "接着", "py": "jiēzhe", "def": "Follow-up Strike", "defSource": "glossary"},
+            {"t": "笑", "py": "xiào", "def": "to laugh"}]}]
+        accepted, errors = skill.check_chunk_output(chunk, output, self.lexicon, None, glossary)
+        self.assertEqual(errors, [])
+        self.assertEqual(accepted[0]["tokens"][1]["defSource"], "glossary")
+        # The two spellings are one row, so writing both is a duplicate.
+        path.write_text("接著\tterm\tx\tA\tn\tderived\n接着\tterm\tx\tB\tn\tderived\n", "utf-8")
+        with self.assertRaises(GlossaryError):
+            Glossary([path], self.lexicon.key)
+
+    def test_assemble_rekeys_tokens_stored_by_an_older_version(self):
+        source = self.fixture.root / "old.txt"
+        source.write_text("他接著笑。\n\n接著他笑。", encoding="utf-8")
+        cedict = self.fixture.root / "traditional-keys.txt"
+        work_dir = Path(skill.prepare(
+            source, output_dir=self.fixture.root / "out", work_root=self.fixture.root / "work",
+            chunk_size=1, cedict=cedict, hsk=self.fixture.hsk)["workDir"])
+        output = [{"id": "p0s0", "translation": "Then he laughed.", "tokens": [
+            {"t": "他", "py": "tā", "def": "he"}, {"t": "接著", "py": "jiēzhe", "def": "then"},
+            {"t": "笑", "py": "xiào", "def": "to laugh"}, {"t": "。"}]}]
+        skill._chunk_path(work_dir, 1, "output").write_text(
+            json.dumps(output, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(skill.validate(work_dir, 1)["status"], "done")
+        # Simulate files written before keys followed CC-CEDICT: OpenCC left 接著 as is.
+        for kind in ("result", "local"):
+            path = skill._chunk_path(work_dir, 1 if kind == "result" else 2, kind)
+            stored = json.loads(path.read_text("utf-8"))
+            for sentence in stored:
+                for token in sentence["tokens"]:
+                    if token.get("t") == "接著":
+                        token["k"] = "接著"
+            path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        manifest = json.loads((work_dir / skill.MANIFEST).read_text("utf-8"))
+        manifest["chunks"][1]["status"] = "fallback"
+        (work_dir / skill.MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False), "utf-8")
+        data = json.loads(Path(skill.assemble(work_dir)["json"]).read_text("utf-8"))
+        self.assertNotIn("接著", data["words"])
+        self.assertEqual(data["words"]["接着"]["countInText"], 2)
+
+
 class MixedSourceTests(unittest.TestCase):
     """One word glossed from different sources in different sentences keeps each source."""
 
@@ -1345,3 +1419,32 @@ class MixedSourceTests(unittest.TestCase):
         mismatch = document([{**dictionary}], "glossary", skill.UNAVAILABLE)
         mismatch["words"]["水槽"]["glossary"] = self.marker
         self.assertTrue(validate_text_file(mismatch))
+
+
+class EdgeWhitespaceTests(unittest.TestCase):
+    """A sentence after a line break starts with "\\n"; tokens that drop it are repaired."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def test_dropped_leading_newline_is_restored(self):
+        from zh_preprocessor.claude import AnnotationError, make_tokens
+
+        self.assertEqual([s.text for s in split_sentences("我去。\n银行", 0)], ["我去。", "\n银行"])
+        _, tokens = make_tokens("\n银行", "Bank", [{"t": "银行", "py": "yínháng", "def": "bank"}])
+        self.assertEqual([token["t"] for token in tokens], ["\n", "银行"])
+        self.assertTrue(tokens[0]["p"])
+        with self.assertRaises(AnnotationError):  # only whitespace is ever added
+            make_tokens("\n银行。", "Bank", [{"t": "银行", "py": "yínháng", "def": "bank"}])
+
+    def test_skill_validation_accepts_tokens_without_the_newline(self):
+        chunk = {"sentences": [{"id": "p0s1", "text": "\n我去银行。"}]}
+        output = [{"id": "p0s1", "translation": "I go to the bank.", "tokens": [
+            {"t": "我", "py": "wǒ", "def": "I"}, {"t": "去", "py": "qù", "def": "to go"},
+            {"t": "银行", "py": "yínháng", "def": "bank"}, {"t": "。"}]}]
+        accepted, errors = skill.check_chunk_output(chunk, output, self.fixture.lexicon)
+        self.assertEqual(errors, [])
+        self.assertEqual([t["t"] for t in accepted[0]["tokens"]], ["\n", "我", "去", "银行", "。"])

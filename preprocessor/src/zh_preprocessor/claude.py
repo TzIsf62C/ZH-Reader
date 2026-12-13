@@ -34,6 +34,38 @@ class AnnotationError(RuntimeError):
     pass
 
 
+def restore_edge_whitespace(sentence: str, annotated_tokens: Any) -> Any:
+    """Put back whitespace a model left off a sentence's start or end, as its own tokens.
+
+    A sentence after a line break begins with "\n"; models often drop it. Only whitespace at
+    the edges is restored, and only when the tokens otherwise rebuild the sentence exactly.
+    Anything else is returned unchanged for make_tokens to judge.
+    """
+    if not isinstance(annotated_tokens, list) or not all(
+        isinstance(item, dict) and isinstance(item.get("t"), str) for item in annotated_tokens
+    ):
+        return annotated_tokens
+    joined = "".join(item["t"] for item in annotated_tokens)
+    if joined == sentence:
+        return annotated_tokens
+    stripped = sentence.strip()
+    if not stripped or joined.strip() != stripped:
+        return annotated_tokens
+    lead = sentence[: len(sentence) - len(sentence.lstrip())]
+    trail = sentence[len(sentence.rstrip()) :]
+    joined_lead = joined[: len(joined) - len(joined.lstrip())]
+    joined_trail = joined[len(joined.rstrip()) :]
+    # Only whitespace the model dropped entirely is added back; a changed run is an error.
+    if joined_lead not in ("", lead) or joined_trail not in ("", trail):
+        return annotated_tokens
+    restored = list(annotated_tokens)
+    if not joined_lead and lead:
+        restored.insert(0, {"t": lead})
+    if not joined_trail and trail:
+        restored.append({"t": trail})
+    return restored
+
+
 def make_tokens(
     expected_sentence: str,
     translation: str,
@@ -51,6 +83,7 @@ def make_tokens(
         or not isinstance(annotated_tokens, list)
     ):
         raise AnnotationError("Claude annotation has invalid field types.")
+    annotated_tokens = restore_edge_whitespace(expected_sentence, annotated_tokens)
     tokens: list[dict[str, str | bool]] = []
     for item in annotated_tokens:
         if not isinstance(item, dict) or not isinstance(item.get("t"), str) or not item["t"]:

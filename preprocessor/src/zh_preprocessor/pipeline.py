@@ -59,13 +59,18 @@ def build_text_file(
             actual_cost += float(usage.get("actual_cost", 0.0))
             if "".join(str(token["t"]) for token in tokens) != sentence.text:
                 raise ValueError(f"Annotation changed source text for sentence {sentence.id}.")
+            first_word = True
             for token in tokens:
                 if token.get("p") is True:
                     continue
                 key = str(token["k"])
                 word_counts[key] += 1
                 if isinstance(token.get("py"), str):
-                    readings.setdefault(key, Counter())[token["py"]] += 1
+                    py = token["py"]
+                    # A sentence's first word may be capitalized as a sentence start, which
+                    # says nothing about it being a name (以 is not "Israel").
+                    readings.setdefault(key, Counter())[py.lower() if first_word else py] += 1
+                first_word = False
             sentences.append(
                 {"id": sentence.id, "translation": translation, "tokens": tokens}
             )

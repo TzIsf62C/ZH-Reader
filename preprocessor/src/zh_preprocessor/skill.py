@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .claude import AnnotationError, make_tokens
+from .claude import AnnotationError, make_tokens, restore_edge_whitespace
 from .glossary import Glossary, GlossaryError, GlossaryRow
 from .data import DATA_DIR
 from .lexicon import Lexicon
@@ -82,10 +82,14 @@ def _lexicon(manifest_or_options: dict) -> Lexicon:
     return Lexicon(Path(manifest_or_options["cedict"]), Path(manifest_or_options["hsk"]))
 
 
-def _glossary(manifest: dict) -> Glossary:
-    """The glossaries given to prepare, reloaded so validation sees the files' current rows."""
+def _glossary(manifest: dict, lexicon: Lexicon) -> Glossary:
+    """The glossaries given to prepare, reloaded so validation sees the files' current rows.
+
+    Rows are keyed by `lexicon.key`, as tokens are, so a traditional term matches its
+    simplified token even where OpenCC and CC-CEDICT disagree (接著 -> 接着).
+    """
     try:
-        return Glossary([Path(path) for path in manifest.get("glossaries", [])])
+        return Glossary([Path(path) for path in manifest.get("glossaries", [])], lexicon.key)
     except GlossaryError as error:
         raise SkillError(f"{error} (glossaries are fixed at prepare time)") from None
 
@@ -250,6 +254,11 @@ def prepare(
         cedict or data_dir / "cedict_ts.u8",
         hsk or data_dir / "complete-hsk-vocabulary.json",
     )
+    try:
+        # Checked again with CC-CEDICT's keys: 接著 and 接着 are one row's duplicate.
+        Glossary(list(glossaries), lexicon.key)
+    except GlossaryError as error:
+        raise SkillError(str(error)) from None
     detection = detect_script(normalized)
     resolved_script = detection.script if script == "auto" else script
 
@@ -400,15 +409,18 @@ def check_chunk_output(
         item = by_id.get(sentence["id"])
         if item is None:
             continue
+        # A dropped line break at the sentence's edge is restored before checking, so the
+        # written items still line up one-to-one with the tokens.
+        written_tokens = restore_edge_whitespace(sentence["text"], item.get("tokens"))
         try:
             translation, tokens = make_tokens(
-                sentence["text"], item.get("translation"), item.get("tokens"), lexicon.key
+                sentence["text"], item.get("translation"), written_tokens, lexicon.key
             )
         except AnnotationError as error:
             errors.append(f"{sentence['id']}: {error}{_join_hint(sentence['text'], item)}")
             continue
         # make_tokens keeps one token per written item, in order.
-        for written, token in zip(item["tokens"], tokens):
+        for written, token in zip(written_tokens, tokens):
             if token.get("p") is True:
                 continue
             for error in _definition_errors(written, token, lexicon, context_text, glossary):
@@ -714,12 +726,13 @@ def validate(work_dir: Path, number: int) -> dict:
     except json.JSONDecodeError as error:
         accepted, errors = [], [f"Output is not valid JSON: {error}"]
     else:
+        lexicon = _lexicon(manifest)
         accepted, errors = check_chunk_output(
             _read_json(_chunk_path(work_dir, number, "input")),
             output,
-            _lexicon(manifest),
+            lexicon,
             (work_dir / "source.txt").read_text(encoding="utf-8"),
-            _glossary(manifest),
+            _glossary(manifest, lexicon),
         )
 
     if not errors:
@@ -786,6 +799,13 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
             # Each word token keeps the source of its own gloss (validated per chunk).
             token = dict(stored)
             if not token.get("p"):
+                # Keys are rebuilt with the current lexicon, so a work directory prepared or
+                # partly validated by an older version (OpenCC-only keys: 接著) does not split
+                # one word across two keys. Validation keyed by pinyin; local annotation not.
+                if fallback:
+                    token = lexicon.annotate(token["t"])
+                else:
+                    token["k"] = lexicon.key(token["t"], token.get("py"))
                 if token.get("defSource") not in DEF_SOURCES:
                     # A chunk that fell back to local annotation: CC-CEDICT or nothing.
                     for field in ("defSource", "basis", "glossary"):

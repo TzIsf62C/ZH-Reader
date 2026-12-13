@@ -190,6 +190,7 @@ class Lexicon:
         Prefers the reading the text uses (`py`, compared with tones, then without), then a
         real sense over a cross-reference such as "variant of ...", then a common word over
         a proper name (CC-CEDICT lists 以 "abbr. for Israel" first) unless `py` is capitalized.
+        Callers lowercase a sentence-initial reading, whose capital marks no name.
         """
         lines = self.headlines.get(key)
         if not lines:
@@ -219,9 +220,12 @@ class Lexicon:
         )
         return {"t": token, "k": key, "py": py, "def": definition, "src": "local"}
 
-    def word_entry(self, token: str, py: str | None = None) -> dict[str, str | int | None]:
-        """The `words` entry for a key; `py` is the reading the text uses most."""
-        key = token if token in self.entries else self.key(token, py)
+    def word_entry(self, key: str, py: str | None = None) -> dict[str, str | int | None]:
+        """The `words` entry for a key; `py` is the reading the text uses most.
+
+        `key` is the words-map key as given, never re-derived: a key missing from CC-CEDICT
+        gets no dictionary data rather than another headword's.
+        """
         dictionary_entry = self.headline(key, py)
         py = dictionary_entry.py if dictionary_entry else " ".join(
             lazy_pinyin(key, style=Style.TONE, neutral_tone_with_five=True)

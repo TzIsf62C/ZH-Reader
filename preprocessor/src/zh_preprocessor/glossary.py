@@ -7,6 +7,7 @@ A glossary is a user-curated UTF-8 TSV with the columns
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,13 @@ COLUMNS = ("term", "kind", "pinyin", "english", "note", "source")
 KINDS = ("term", "name", "override")
 TOKEN_KINDS = ("term", "override")
 MAX_ENGLISH_WORDS = 12
+
+# term, pinyin -> the key a token of that word gets (Lexicon.key, or OpenCC alone).
+KeyFunction = Callable[[str, str | None], str]
+
+
+def _opencc_key(term: str, pinyin: str | None = None) -> str:
+    return canonical_simplified(term)
 
 
 class GlossaryError(ValueError):
@@ -39,8 +47,11 @@ class GlossaryRow:
         return {"file": self.file, "source": self.source}
 
 
-def load_rows(path: Path) -> list[GlossaryRow]:
-    """Parse and check one glossary file. Raises GlossaryError naming the file and line."""
+def load_rows(path: Path, key_for: KeyFunction = _opencc_key) -> list[GlossaryRow]:
+    """Parse and check one glossary file. Raises GlossaryError naming the file and line.
+
+    `key_for` keys rows for the duplicate check; pass `Lexicon.key` so 接著 and 接着 collide.
+    """
     path = path.expanduser()
     try:
         text = path.read_text(encoding="utf-8-sig")  # spreadsheet apps may add a BOM
@@ -83,7 +94,7 @@ def load_rows(path: Path) -> list[GlossaryRow]:
             raise GlossaryError(f"{where}: {term} has english over {MAX_ENGLISH_WORDS} words.")
         if not source:
             raise GlossaryError(f"{where}: {term} has no source (a URL, or `derived`).")
-        key = canonical_simplified(term)
+        key = key_for(term, pinyin or None)
         if key in seen:
             raise GlossaryError(f"{where}: {term} duplicates line {seen[key]}.")
         seen[key] = number
@@ -92,19 +103,27 @@ def load_rows(path: Path) -> list[GlossaryRow]:
 
 
 class Glossary:
-    """`term` and `override` rows from one or more files, indexed by simplified key."""
+    """`term` and `override` rows from one or more files, indexed by simplified key.
 
-    def __init__(self, paths: list[Path] | tuple[Path, ...] = ()):
+    Pass `key_for=lexicon.key` so a row is keyed the way tokens are: a traditional term whose
+    CC-CEDICT headword differs from OpenCC's conversion (接著 -> 接着) still matches.
+    """
+
+    def __init__(
+        self,
+        paths: list[Path] | tuple[Path, ...] = (),
+        key_for: KeyFunction = _opencc_key,
+    ):
         self.paths = [Path(path).expanduser().resolve() for path in paths]
         self.rows: dict[str, GlossaryRow] = {}
         names = [path.name for path in self.paths]
         if len(set(names)) != len(names):
             raise GlossaryError("Glossary files must have different file names.")
         for path in self.paths:
-            for row in load_rows(path):
+            for row in load_rows(path, key_for):
                 if row.kind not in TOKEN_KINDS:
                     continue
-                key = canonical_simplified(row.term)
+                key = key_for(row.term, row.pinyin or None)
                 other = self.rows.get(key)
                 if other is not None:
                     raise GlossaryError(
