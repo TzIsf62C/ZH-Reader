@@ -235,7 +235,8 @@ def prepare(
 
     if (work_dir / MANIFEST).is_file():
         manifest = _load_manifest(work_dir)
-        if manifest.get("glossaries", []) != glossary_paths:
+        # The same glossaries in any order: rows never overlap, so order changes nothing.
+        if sorted(manifest.get("glossaries", [])) != sorted(glossary_paths):
             raise SkillError(
                 f"{work_dir} was prepared with glossaries {manifest.get('glossaries', [])}, "
                 f"not {glossary_paths}. Use a new --work-root (or delete that work directory) "
@@ -516,7 +517,7 @@ def _definition_errors(
         return _glossary_errors(written, token, row)
     if row is not None and (row.kind == "override" or key not in lexicon):
         # A glossary term is tagged "glossary", so the reader can show where it came from.
-        if row.kind == "override" and source in (None, "dictionary"):
+        if row.kind == "override" and key in lexicon and source in (None, "dictionary"):
             pass  # an override may still be used in its CC-CEDICT sense
         else:
             return [

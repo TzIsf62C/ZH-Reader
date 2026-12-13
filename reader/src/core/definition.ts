@@ -46,6 +46,26 @@ export function sourceUrl(source: string): string | null {
   }
 }
 
+/**
+ * A source URL shortened for display: host and path, percent-escapes decoded where they are
+ * valid. A malformed escape (such as "100%_Crit") is shown as written, never thrown.
+ */
+export function displayUrl(url: string): string {
+  let shown: string
+  try {
+    const u = new URL(url)
+    shown = u.host + u.pathname
+  } catch {
+    return url
+  }
+  try {
+    shown = decodeURI(shown)
+  } catch {
+    // keep the raw host and path
+  }
+  return shown.replace(/\/$/, '')
+}
+
 export function sourceDetail(p: DefProvenance): SourceDetail | null {
   if (p.defSource === 'contextual' && p.basis) {
     return { kind: 'basis', label: BASIS_LABELS[p.basis.kind] ?? p.basis.kind, note: p.basis.note }

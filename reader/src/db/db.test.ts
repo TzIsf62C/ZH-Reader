@@ -245,6 +245,32 @@ describe('backup and restore', () => {
     expect(s.lastExportAt).toBe(1_700_000_000_000)
   })
 
+  it('drops malformed provenance from restored vocab and texts', async () => {
+    const data = sample('sample-simplified.json')
+    await storeText(data, db)
+    await addVocab({ key: '银行', entry: data.words['银行'], provenance: { defSource: 'dictionary' } }, db)
+    await addVocab({ key: '护照', entry: data.words['护照'] }, db)
+    const json = JSON.parse(JSON.stringify(await buildBackup(1_700_000_000_000, db)))
+    // A hand-edited or newer backup: an unknown source, and a glossary source that is not text.
+    const vocabRow = (key: string) => json.tables.vocab.find((v: { key: string }) => v.key === key)
+    const [bank, passport] = [vocabRow('银行'), vocabRow('护照')]
+    Object.assign(bank, { defSource: 'official' })
+    Object.assign(passport, { defSource: 'glossary', glossary: { file: 'x', source: 5 } })
+    json.tables.textData[0].data.words['银行'].defSource = 'official'
+    const check = checkBackup(json)
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    const clean = createDb(`clean-${++n}`)
+    await clean.open()
+    await restoreBackup(check.backup, clean)
+    expect(await clean.vocab.get('银行')).not.toHaveProperty('defSource')
+    const restoredPassport = await clean.vocab.get('护照')
+    expect(restoredPassport).toMatchObject({ defSource: 'glossary' })
+    expect(restoredPassport).not.toHaveProperty('glossary')
+    const text = (await clean.textData.toArray())[0] as unknown as { data: { words: Record<string, object> } }
+    expect(text.data.words['银行']).not.toHaveProperty('defSource')
+  })
+
   it('rejects files that are not backups', () => {
     expect(checkBackup({ foo: 1 }).ok).toBe(false)
     expect(checkBackup({ format: 'zh-reader-backup', backupVersion: 1, tables: {} }).ok).toBe(false)

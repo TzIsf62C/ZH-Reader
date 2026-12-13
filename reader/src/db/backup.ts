@@ -1,4 +1,4 @@
-import { validateTextFile } from '../core/schema.ts'
+import { sanitizeProvenance, validateTextFile } from '../core/schema.ts'
 import { db, defaultSettings, type ReaderDB } from './db.ts'
 
 export const BACKUP_FORMAT = 'zh-reader-backup'
@@ -60,6 +60,13 @@ export function checkBackup(raw: unknown): BackupCheck {
   for (const row of t.textData as { data?: unknown }[]) {
     const res = validateTextFile(row?.data)
     if (!res.ok) return { ok: false, error: `The backup contains an invalid text: ${res.error}` }
+  }
+  // validateTextFile cleans each text's provenance in place; saved vocab carries provenance
+  // too, so a hand-edited or newer backup cannot restore a bad source label or glossary URL.
+  for (const row of t.vocab) {
+    if (row && typeof row === 'object' && !Array.isArray(row)) {
+      sanitizeProvenance(row as Record<string, unknown>)
+    }
   }
   return { ok: true, backup: b as Backup }
 }

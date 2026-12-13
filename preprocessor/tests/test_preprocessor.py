@@ -1036,6 +1036,19 @@ class GlossaryTests(unittest.TestCase):
                                                       "note": "她发现"}})
         self.assertIn('"defSource": "glossary"', " ".join(contextual))
 
+    def test_override_missing_from_cedict_is_sent_straight_to_glossary(self):
+        # Without a CC-CEDICT entry there is no dictionary sense to keep, so the first error
+        # already names the glossary instead of suggesting unknown or contextual.
+        override = self.write("雪莉\toverride\tx\tShirley Station\tnote\tderived\n", "o.tsv")
+        _, errors = self.check("雪莉", {"def": "Shirley Station"}, Glossary([override]))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('"defSource": "glossary"', errors[0])
+
+    def test_loader_accepts_a_byte_order_mark(self):
+        bom = self.fixture.root / "bom.tsv"
+        bom.write_text("\ufeff" + self.path.read_text("utf-8"), encoding="utf-8")
+        self.assertEqual(set(Glossary([bom]).rows), {"叽萌", "水槽"})
+
     # --- prepare (G1), assemble and report (G5, G6) ---------------------------------------
 
     def prepare(self, **kwargs):
@@ -1048,6 +1061,11 @@ class GlossaryTests(unittest.TestCase):
         manifest = json.loads((work_dir / skill.MANIFEST).read_text("utf-8"))
         self.assertEqual(manifest["glossaries"], [str(self.path.resolve())])
         self.assertTrue(self.prepare(glossaries=[self.path])["resumed"])
+        other = self.write("雪莉\tterm\tx\tShirley\tnote\tderived\n", "names.tsv")
+        work_dir = Path(self.prepare(glossaries=[self.path, other],
+                                     work_root=self.fixture.root / "work2")["workDir"])
+        resumed = self.prepare(glossaries=[other, self.path], work_root=self.fixture.root / "work2")
+        self.assertTrue(resumed["resumed"])  # the same glossaries in another order
         with self.assertRaises(skill.SkillError):
             self.prepare()
         with self.assertRaises(skill.SkillError):

@@ -77,7 +77,7 @@ const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() 
  * are malformed, unknown or on the wrong source are dropped; an unrecognized defSource drops
  * all of them, and the word displays as in files without provenance.
  */
-function sanitizeProvenance(w: Record<string, unknown>): void {
+export function sanitizeProvenance(w: Record<string, unknown>): void {
   const source = DEF_SOURCES.includes(w.defSource as DefSource) ? (w.defSource as DefSource) : undefined
   if (source === undefined) delete w.defSource
   const basis = w.basis

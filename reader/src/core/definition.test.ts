@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { describeDefinition, sourceUrl, UNAVAILABLE, vocabProvenance } from './definition.ts'
+import { describeDefinition, displayUrl, sourceUrl, UNAVAILABLE, vocabProvenance } from './definition.ts'
 import { validateTextFile } from './schema.ts'
 import type { TextFile, Token, WordEntry } from './types.ts'
 
@@ -104,6 +104,18 @@ describe('sourceUrl', () => {
     expect(sourceUrl('https://zeldawiki.wiki/wiki/Robbie')).toBe('https://zeldawiki.wiki/wiki/Robbie')
     expect(sourceUrl('derived')).toBeNull()
     expect(sourceUrl('javascript:alert(1)')).toBeNull()
+  })
+})
+
+describe('displayUrl', () => {
+  it('shows host and decoded path', () => {
+    expect(displayUrl('https://zeldawiki.wiki/wiki/Robbie/')).toBe('zeldawiki.wiki/wiki/Robbie')
+    expect(displayUrl('https://x.org/%E9%9B%99%E5%AD%90')).toBe('x.org/雙子')
+  })
+
+  it('shows a malformed escape as written instead of throwing', () => {
+    expect(displayUrl('https://wiki.example/100%_Crit')).toBe('wiki.example/100%_Crit')
+    expect(displayUrl('https://x/%E4%B8')).toBe('x/%E4%B8')
   })
 })
 
