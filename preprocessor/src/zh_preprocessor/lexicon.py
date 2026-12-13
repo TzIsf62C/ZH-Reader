@@ -15,7 +15,7 @@ from pypinyin.contrib.tone_convert import to_tone
 
 from .text import HAN_PATTERN, canonical_simplified, canonical_traditional, is_han_word
 
-MAX_SENSES = 8  # per reading, keeps skill chunk files context-sized
+MAX_SENSES = 8  # per reading shown in skill chunk files, to keep them context-sized
 _CEDICT_ENTRY = re.compile(r"^(\S+)\s+(\S+)\s+\[([^\]]+)\]\s+/(.*)/$")
 # Cross-reference lines ("variant of 著|着[zhao1]", "old variant of 沉", "see 節骨眼") make
 # poor word entries when the same key has a real sense.
@@ -69,6 +69,9 @@ class Lexicon:
         # characters that CC-CEDICT simplifies (著 stays 著, but 接著 is filed under 接着), so
         # a key from conversion alone can miss the entry.
         self.trad_senses: dict[str, list[DictionaryEntry]] = {}
+        # Every sense of every reading, uncapped: a gloss is checked against all of them,
+        # though chunk files show only the first MAX_SENSES (帶 "to bring" is its 10th).
+        self.all_senses: dict[str, list[str]] = {}
         self.hsk_levels: dict[str, str] = {}
         self._load_cedict()
         self._load_hsk()
@@ -103,6 +106,9 @@ class Lexicon:
                 ),
             )
             self.senses.setdefault(key, []).append(reading)
+            self.all_senses.setdefault(key, []).extend(
+                sense for sense in definitions.split("/") if sense
+            )
             self.trad_senses.setdefault(trad, []).append(reading)
             loaded += 1
         if not loaded:

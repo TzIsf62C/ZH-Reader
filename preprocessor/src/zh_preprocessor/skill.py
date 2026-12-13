@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -16,6 +17,8 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+import jieba
 
 from .claude import AnnotationError, make_tokens, restore_edge_whitespace
 from .glossary import Glossary, GlossaryError, GlossaryRow
@@ -363,6 +366,262 @@ def next_chunk(work_dir: Path) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# draft
+
+MAX_WORD_LENGTH = 8
+# Senses that make a poor first gloss when the line has a real one.
+_WEAK_SENSE = re.compile(
+    r"^(?:\S+ ){0,2}variant of\b|^see\b|^used in\b|^surname\b|^abbr\. for\b|^CL:",
+    re.IGNORECASE,
+)
+# Particles jieba splits off on purpose: a merge of dictionary single characters that would
+# swallow one (熱議 中 的 -> 中的 "to hit the target") is not made.
+_PARTICLES = frozenset("的了著着地得之")
+_SYLLABLE_VOWEL = re.compile(r"^[aeoāáǎàēéěèōóǒò]", re.IGNORECASE)
+_UMLAUT = {"u:": "ü", "ū:": "ǖ", "ú:": "ǘ", "ǔ:": "ǚ", "ù:": "ǜ"}
+
+
+def joined_pinyin(py: str) -> str:
+    """CC-CEDICT pinyin as one word: "xīng jì" -> "xīngjì", "Fǎ ěr kē" -> "Fǎ'ěrkē"."""
+    for old, new in _UMLAUT.items():
+        py = py.replace(old, new).replace(old.upper(), new.upper())
+    syllables = py.split()
+    if not syllables:
+        return py
+    word = syllables[0]
+    for syllable in syllables[1:]:
+        word += ("'" if _SYLLABLE_VOWEL.match(syllable) else "") + syllable
+    return word
+
+
+def _first_sense(definition: str) -> str:
+    senses = [sense.strip() for sense in definition.split(";") if sense.strip()]
+    if not senses:
+        return UNAVAILABLE
+    return next((sense for sense in senses if not _WEAK_SENSE.match(sense)), senses[0])
+
+
+def _frequency(word: str) -> float:
+    """log of jieba's corpus frequency for a word (its simplified form); 0 when unseen."""
+    jieba.dt.check_initialized()
+    return math.log(jieba.dt.FREQ.get(canonical_simplified(word), 0) + 1)
+
+
+def _draft_readings(text: str, lexicon: Lexicon) -> list:
+    """A word's readings, best first: for a traditional token, the lines CC-CEDICT files under
+    that traditional headword (後 "back", not 后 "empress"); then real senses before
+    cross-references, and common words before proper names."""
+    readings = lexicon.readings(text)
+    if text != lexicon.key(text):
+        readings = lexicon.trad_senses.get(text) or readings
+    return sorted(
+        readings,
+        key=lambda entry: (
+            bool(_WEAK_SENSE.match(_first_sense(entry.definition))),
+            entry.py[:1].isupper(),
+        ),
+    )
+
+
+def _dictionary_token(text: str, lexicon: Lexicon) -> dict:
+    entry = _draft_readings(text, lexicon)[0]
+    return {"t": text, "py": joined_pinyin(entry.py), "def": _first_sense(entry.definition)}
+
+
+def _glossary_token(text: str, row: GlossaryRow, lexicon: Lexicon) -> dict:
+    py = row.pinyin or joined_pinyin(lexicon.annotate(text)["py"])
+    return {"t": text, "py": py, "def": row.english, "defSource": "glossary"}
+
+
+def _unknown_token(text: str, lexicon: Lexicon) -> dict:
+    py = joined_pinyin(str(lexicon.annotate(text)["py"]))
+    return {"t": text, "py": py, "def": UNAVAILABLE, "defSource": "unknown"}
+
+
+def _segment_run(
+    tokens: list[dict], lexicon: Lexicon, glossary: Glossary | None
+) -> list[tuple[dict, str]]:
+    """Re-segment a run of adjacent Chinese tokens into CC-CEDICT words and glossary terms.
+
+    Returns (draft token, mark) pairs. jieba's multi-character dictionary words are kept
+    ("strong"); the rest (single characters and words missing from CC-CEDICT) are re-split
+    into the fewest CC-CEDICT words, which rejoins 重+製 -> 重製 and splits 帶構 -> 帶 + 構成.
+    A glossary term or override is preferred and may absorb whole strong words (麥克+勞德).
+    Marks: "" kept, "+" re-segmented, "G" glossary, "!" unknown.
+    """
+    text = "".join(token["t"] for token in tokens)
+    strong: dict[int, int] = {}  # start -> end of each kept dictionary word
+    inside: set[int] = set()  # positions strictly inside a strong word
+    original: set[tuple[int, int]] = set()
+    gap_positions: set[int] = set()  # characters of words missing from CC-CEDICT
+    position = 0
+    for token in tokens:
+        end = position + len(token["t"])
+        original.add((position, end))
+        if token.get("candidates") and len(token["t"]) > 1:
+            strong[position] = end
+            inside.update(range(position + 1, end))
+        elif not token.get("candidates"):
+            gap_positions.update(range(position, end))
+        position = end
+
+    def row_for(word: str) -> GlossaryRow | None:
+        if glossary is None or len(word) < 2:
+            return None
+        row = glossary.get(lexicon.key(word)) or glossary.get(canonical_simplified(word))
+        if row is None or (row.kind == "term" and lexicon.keys_for(word)):
+            return None  # a term in CC-CEDICT is glossed from the dictionary
+        return row
+
+    def mergeable(start: int, end: int) -> bool:
+        """Whether a new dictionary word may cover start..end.
+
+        Next to a gap (where jieba went wrong) any word may form, even over jieba's
+        dictionary words (補給 + 品用 -> 補給品). Elsewhere jieba's words stand, and a word
+        over its single characters may not swallow a particle (熱議 中 的 -> not 中的).
+        """
+        if (start, end) in original or gap_positions.intersection(range(start, end)):
+            return True
+        if any(start <= first < end for first in strong):
+            return False
+        return not _PARTICLES.intersection(text[start:end])
+
+    # Fewest words wins, then fewest single characters, then the commoner words by jieba's
+    # frequencies (傭兵 + 隊, not 傭 + 兵隊; 上 + 達到, not 上達 + 到). A glossary term counts
+    # as half a word, so it beats the dictionary words it spans.
+    size = len(text)
+    best: list[tuple | None] = [None] * (size + 1)
+    best[0] = ((0.0, 0, 0.0), None, "")
+    for start in range(size):
+        if best[start] is None or start in inside:
+            continue
+        (words, singles, rarity), *_ = best[start]
+        options = []
+        for end in range(min(size, start + MAX_WORD_LENGTH), start, -1):
+            if end in inside:
+                continue
+            word = text[start:end]
+            row = row_for(word)
+            if row is not None:
+                options.append((end, 0.5, 0, _glossary_token(word, row, lexicon), "G"))
+            if strong.get(start) == end:
+                options.append((end, 1.0, 0, _dictionary_token(word, lexicon), ""))
+            elif end - start > 1 and lexicon.keys_for(word) and mergeable(start, end):
+                mark = "" if (start, end) in original else "+"
+                options.append((end, 1.0, 0, _dictionary_token(word, lexicon), mark))
+        if start not in strong:
+            character = text[start]
+            if lexicon.keys_for(character):
+                mark = "" if (start, start + 1) in original else "+"
+                options.append((start + 1, 1.0, 1, _dictionary_token(character, lexicon), mark))
+            else:
+                options.append((start + 1, 1.0, 1, _unknown_token(character, lexicon), "!"))
+        for end, cost, single, token, mark in options:
+            score = (words + cost, singles + single, rarity - _frequency(text[start:end]))
+            if best[end] is None or score < best[end][0]:
+                best[end] = (score, start, (token, mark))
+
+    result: list[tuple[dict, str]] = []
+    position = size
+    while position > 0:
+        _, previous, pair = best[position]
+        result.append(pair)
+        position = previous
+    return result[::-1]
+
+
+def draft_sentence(
+    sentence: dict, lexicon: Lexicon, glossary: Glossary | None = None
+) -> list[tuple[dict, str]]:
+    """Pre-filled (token, mark) pairs for one chunk-input sentence."""
+    drafted: list[tuple[dict, str]] = []
+    run: list[dict] = []
+    for token in sentence["tokens"] + [None]:
+        if token is not None and "py" in token:
+            run.append(token)
+            continue
+        if run:
+            drafted.extend(_segment_run(run, lexicon, glossary))
+            run = []
+        if token is not None:
+            drafted.append(({"t": token["t"]}, ""))
+    return drafted
+
+
+def _review_line(token: dict, mark: str, lexicon: Lexicon, seen: set[str]) -> str:
+    """One token for the review; a word's other readings are listed at its first use only."""
+    if "py" not in token:
+        return json.dumps(token["t"], ensure_ascii=False)
+    line = f"{mark}{token['t']}[{token['py']}: {token['def']}]"
+    if token.get("defSource") is not None or token["t"] in seen:
+        return line
+    seen.add(token["t"])
+    others = [
+        f"{joined_pinyin(entry.py)}: {entry.definition[:50]}"
+        for entry in _draft_readings(token["t"], lexicon)[1:4]
+        if joined_pinyin(entry.py).lower() != token["py"].lower()
+        and not _WEAK_SENSE.match(_first_sense(entry.definition))
+    ]
+    return line + ("{" + " | ".join(others) + "}" if others else "")
+
+
+def draft(work_dir: Path, number: int) -> dict:
+    """Write a pre-filled annotation for a chunk to its draft file, and a review of it.
+
+    The draft has every token's pinyin and a first gloss, gap words split into CC-CEDICT
+    words, and glossary terms joined. A sentence in the chunk output that omits "tokens"
+    takes the draft's tokens at validation, so only translations and fixes need writing.
+    """
+    manifest = _load_manifest(work_dir)
+    if not any(chunk["number"] == number for chunk in manifest["chunks"]):
+        raise SkillError(f"Chunk {number} does not exist.")
+    lexicon = _lexicon(manifest)
+    glossary = _glossary(manifest, lexicon)
+    chunk_input = _read_json(_chunk_path(work_dir, number, "input"))
+    drafted = []
+    review = []
+    seen: set[str] = set()
+    for sentence in chunk_input["sentences"]:
+        pairs = draft_sentence(sentence, lexicon, glossary)
+        drafted.append({"id": sentence["id"], "tokens": [token for token, _ in pairs]})
+        review.append(
+            f"{sentence['id']} {json.dumps(sentence['text'].strip(), ensure_ascii=False)}\n  "
+            + " ".join(_review_line(token, mark, lexicon, seen) for token, mark in pairs)
+        )
+    path = _chunk_path(work_dir, number, "draft")
+    _write_json(path, drafted)
+    # The draft must pass validation apart from translations; report what does not.
+    checked = [{**item, "translation": "-"} for item in drafted]
+    issues = check_chunk_output(
+        chunk_input, checked, lexicon,
+        (work_dir / "source.txt").read_text(encoding="utf-8"), glossary,
+    )[1]
+    return {
+        "chunk": number,
+        "draft": str(path),
+        "output": str(_chunk_path(work_dir, number, "output")),
+        "marks": '"+" re-segmented, "G" glossary, "!" unknown, {..} other readings',
+        "gaps": [gap["word"] for gap in chunk_input.get("gaps", [])],
+        "review": review,
+        "draftIssues": issues,
+    }
+
+
+def _with_draft_tokens(work_dir: Path, number: int, output: Any) -> Any:
+    """Fill sentences written without "tokens" from the chunk's draft, if there is one."""
+    path = _chunk_path(work_dir, number, "draft")
+    if not isinstance(output, list) or not path.is_file():
+        return output
+    drafted = {item["id"]: item["tokens"] for item in _read_json(path)}
+    return [
+        {**item, "tokens": drafted[item.get("id")]}
+        if isinstance(item, dict) and "tokens" not in item and item.get("id") in drafted
+        else item
+        for item in output
+    ]
+
+
+# ---------------------------------------------------------------------------
 # validate
 
 
@@ -447,10 +706,11 @@ def gloss_matches_dictionary(gloss: str, key: str, lexicon: Lexicon) -> bool:
     """True when a gloss reuses wording from one of the word's CC-CEDICT senses.
 
     A gloss may shorten or pick among senses, but it must share a content word (or a
-    four-letter stem, so "warning" matches "to warn") with the dictionary. This catches a
+    four-letter stem, so "warning" matches "to warn") with any of its senses, including
+    those past the MAX_SENSES shown in chunk files. This catches a
     definition replaced by an unrelated one; it cannot judge subtle paraphrase.
     """
-    return gloss_shares_wording(gloss, [entry.definition for entry in lexicon.senses.get(key, [])])
+    return gloss_shares_wording(gloss, lexicon.all_senses.get(key, []))
 
 
 def gloss_shares_wording(gloss: str, references: list[str]) -> bool:
@@ -557,7 +817,7 @@ def _definition_errors(
             return [
                 f"has the def {json.dumps(definition)}, which matches no CC-CEDICT sense. "
                 "Do not replace dictionary definitions: choose the sense that fits and keep "
-                f"at least one of its words. {hint}"
+                f"at least one of its words. {hint}{_more_senses_hint(lexicon, key, hint)}"
             ]
         return []
 
@@ -664,6 +924,14 @@ def _candidate_hint(lexicon: Lexicon, word: str, limit: int = 6, width: int = 16
     return json.dumps(parts, ensure_ascii=False)
 
 
+def _more_senses_hint(lexicon: Lexicon, key: str, shown: str, limit: int = 30) -> str:
+    """The senses past those the candidate hint shows (chunk files cap each reading)."""
+    more = [sense for sense in lexicon.all_senses.get(key, []) if sense not in shown][:limit]
+    if not more:
+        return ""
+    return f" More senses: {json.dumps(more, ensure_ascii=False)}"
+
+
 def _join_hint(expected: str, item: dict) -> str:
     tokens = item.get("tokens")
     if not isinstance(tokens, list):
@@ -729,7 +997,7 @@ def validate(work_dir: Path, number: int) -> dict:
         lexicon = _lexicon(manifest)
         accepted, errors = check_chunk_output(
             _read_json(_chunk_path(work_dir, number, "input")),
-            output,
+            _with_draft_tokens(work_dir, number, output),
             lexicon,
             (work_dir / "source.txt").read_text(encoding="utf-8"),
             _glossary(manifest, lexicon),
@@ -987,6 +1255,10 @@ def _parser() -> argparse.ArgumentParser:
     nxt = commands.add_parser("next", help="Show the next pending chunk.")
     nxt.add_argument("work_dir", type=Path)
 
+    drf = commands.add_parser("draft", help="Write a pre-filled annotation for one chunk.")
+    drf.add_argument("work_dir", type=Path)
+    drf.add_argument("chunk", type=int)
+
     val = commands.add_parser("validate", help="Validate Claude's output for one chunk.")
     val.add_argument("work_dir", type=Path)
     val.add_argument("chunk", type=int)
@@ -1017,6 +1289,9 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = 0
         elif options.command == "next":
             result = next_chunk(options.work_dir.expanduser())
+            exit_code = 0
+        elif options.command == "draft":
+            result = draft(options.work_dir.expanduser(), options.chunk)
             exit_code = 0
         elif options.command == "validate":
             result = validate(options.work_dir.expanduser(), options.chunk)

@@ -62,11 +62,13 @@ The reader shows the tapped token's `defSource` as the definition's source label
 
 ## Validation (`validate.py`)
 
+A sentence written without `tokens` takes its tokens from the chunk's draft (`draft.py`), if there is one, and is then checked like any other.
+
 1. The ids are exactly the input ids, in order.
 2. `translation` is a non-empty string.
 3. Joining every `t` gives `text` exactly, character for character. A changed, dropped, added or script-converted character fails this check. (`銀行` written as `银行` in a traditional text fails.)
 4. A token is either all Chinese characters, with non-empty `py` and `def`, or contains no Chinese characters at all and has only `t`. A token that mixes the two, such as `"我。"`, fails.
-5. A word in CC-CEDICT is `dictionary` (or has no `defSource`), has no `basis`, and has a `def` that shares a word or four-letter stem with one of its senses. The placeholder is rejected for it.
+5. A word in CC-CEDICT is `dictionary` (or has no `defSource`), has no `basis`, and has a `def` that shares a word or four-letter stem with one of its senses (any of them, not only those the input shows). The placeholder is rejected for it.
 6. With a `--glossary` file, a word that is not in CC-CEDICT and matches a `term` row, or any word that matches an `override` row, is `glossary`. (An `override` may instead stay `dictionary` where the text uses the dictionary sense.) Its `def` shares a word or four-letter stem with the row's `english`, is 12 words or fewer, and has no `basis`. `glossary` is rejected for a word with no such row, and for a `term` that is in CC-CEDICT; such a `term` follows rule 5.
 7. Any other word not in CC-CEDICT has a `defSource` of `unknown` or `contextual`:
    - `unknown`: `def` is exactly `[definition unavailable]`, with no `basis`.

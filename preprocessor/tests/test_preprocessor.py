@@ -1448,3 +1448,145 @@ class EdgeWhitespaceTests(unittest.TestCase):
         accepted, errors = skill.check_chunk_output(chunk, output, self.fixture.lexicon)
         self.assertEqual(errors, [])
         self.assertEqual([t["t"] for t in accepted[0]["tokens"]], ["\n", "我", "去", "银行", "。"])
+
+
+DRAFT_CEDICT = (
+    "帶 带 [dai4] /band/belt/girdle/ribbon/tire/area/zone/region/CL:條|条[tiao2]/to wear/"
+    "to carry/to take along/to bring/\n"
+    "構成 构成 [gou4 cheng2] /to constitute/to form/\n"
+    "構 构 [gou4] /to construct/\n"
+    "成 成 [cheng2] /to succeed/\n"
+    "熱議 热议 [re4 yi4] /heated debate/\n"
+    "中 中 [zhong1] /within/among/in/\n"
+    "的 的 [de5] /of/~'s (possessive particle)/\n"
+    "中的 中的 [zhong4 di4] /to hit the target/\n"
+    "后 后 [hou4] /empress/\n"
+    "後 后 [hou4] /back/behind/after/\n"
+    "麥克 麦克 [Mai4 ke4] /Mike/\n"
+    "法 法 [fa3] /law/method/\n"
+    "爾 尔 [er3] /thus/\n"
+    "科 科 [ke1] /branch of study/\n"
+    "來 来 [lai2] /to come/\n"
+)
+DRAFT_GLOSSARY = (
+    "term\tkind\tpinyin\tenglish\tnote\tsource\n"
+    "麥克勞德\tterm\tMàikèláodé\tMcCloud\tsurname\thttps://example.org/mccloud\n"
+    "法爾科\tterm\tFǎ'ěrkē\tFalco\tcharacter\thttps://example.org/falco\n"
+)
+
+
+def draft_input(*tokens):
+    """A chunk-input sentence: (text, in CC-CEDICT?) pairs; punctuation as plain strings."""
+    built = []
+    for token in tokens:
+        if isinstance(token, str):
+            built.append({"t": token})
+        else:
+            text, known_word = token
+            built.append({"t": text, "py": "x", "candidates": [{"py": "x", "def": "x"}]
+                          if known_word else None})
+    return {"id": "p0s0", "text": "".join(t["t"] for t in built), "tokens": built}
+
+
+class DraftAndSenseTests(unittest.TestCase):
+    """`skill draft` pre-fills chunks; glosses are checked against every CC-CEDICT sense."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+        cedict = self.fixture.root / "draft-cedict.txt"
+        cedict.write_text(DRAFT_CEDICT, encoding="utf-8")
+        self.lexicon = Lexicon(cedict, self.fixture.hsk)
+        path = self.fixture.root / "draft.tsv"
+        path.write_text(DRAFT_GLOSSARY, encoding="utf-8")
+        self.glossary = Glossary([path], self.lexicon.key)
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def draft(self, *tokens):
+        pairs = skill.draft_sentence(draft_input(*tokens), self.lexicon, self.glossary)
+        return [(token["t"], token.get("def"), token.get("defSource"), mark)
+                for token, mark in pairs]
+
+    def test_a_sense_past_the_display_cap_is_accepted(self):
+        from zh_preprocessor.lexicon import MAX_SENSES
+
+        self.assertGreater(len(self.lexicon.all_senses["带"]), MAX_SENSES)
+        chunk = {"sentences": [{"id": "p0s0", "text": "帶"}]}
+        output = [{"id": "p0s0", "translation": "bring", "tokens": [
+            {"t": "帶", "py": "dài", "def": "to bring"}]}]
+        self.assertEqual(skill.check_chunk_output(chunk, output, self.lexicon)[1], [])
+
+    def test_a_rejected_gloss_lists_the_senses_past_the_cap(self):
+        chunk = {"sentences": [{"id": "p0s0", "text": "帶"}]}
+        output = [{"id": "p0s0", "translation": "x", "tokens": [
+            {"t": "帶", "py": "dài", "def": "spaceship"}]}]
+        errors = skill.check_chunk_output(chunk, output, self.lexicon)[1]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("to bring", errors[0])
+
+    def test_joined_pinyin(self):
+        self.assertEqual(skill.joined_pinyin("xīng jì"), "xīngjì")
+        self.assertEqual(skill.joined_pinyin("Fǎ ěr kē"), "Fǎ'ěrkē")
+        self.assertEqual(skill.joined_pinyin("lù: jìng"), "lǜjìng")
+
+    def test_gap_word_is_split_into_the_fewest_dictionary_words(self):
+        self.assertEqual(self.draft(("帶構成", False), "。"), [
+            ("帶", "band", None, "+"), ("構成", "to constitute", None, "+"), ("。", None, None, "")])
+
+    def test_a_particle_is_not_swallowed_by_a_merge(self):
+        self.assertEqual([t for t, *_ in self.draft(("熱議", True), ("中", True), ("的", True))],
+                         ["熱議", "中", "的"])
+
+    def test_glossary_term_absorbs_a_dictionary_word_beside_a_gap(self):
+        drafted = self.draft(("麥克", True), ("勞德來", False))
+        self.assertEqual(drafted[0], ("麥克勞德", "McCloud", "glossary", "G"))
+        self.assertEqual(drafted[1][:2], ("來", "to come"))
+
+    def test_glossary_term_rejoins_single_characters(self):
+        self.assertEqual(self.draft(("法", True), ("爾", True), ("科", True)),
+                         [("法爾科", "Falco", "glossary", "G")])
+
+    def test_character_missing_from_cedict_is_drafted_unknown(self):
+        self.assertEqual(self.draft(("嘰", False)), [("嘰", skill.UNAVAILABLE, "unknown", "!")])
+
+    def test_traditional_token_takes_its_own_headword(self):
+        self.assertEqual(self.draft(("後", True))[0][1], "back")
+
+
+class DraftCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = Fixture()
+        source = self.fixture.root / "input.txt"
+        source.write_text("我去银行。今天我去。", encoding="utf-8")
+        result = skill.prepare(source, output_dir=self.fixture.root / "out",
+                               work_root=self.fixture.root / "work", chunk_size=5,
+                               cedict=self.fixture.cedict, hsk=self.fixture.hsk)
+        self.work_dir = Path(result["workDir"])
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def write(self, sentences):
+        skill._chunk_path(self.work_dir, 1, "output").write_text(
+            json.dumps(sentences, ensure_ascii=False), encoding="utf-8")
+
+    def test_draft_passes_validation_and_fills_sentences_without_tokens(self):
+        result = skill.draft(self.work_dir, 1)
+        self.assertEqual(result["draftIssues"], [])
+        self.assertIn("银行[yínháng: bank]", result["review"][0])
+        self.write([{"id": "p0s0", "translation": "I go to the bank."},
+                    {"id": "p0s1", "translation": "Today I go.", "tokens": [
+                        {"t": "今天", "py": "jīntiān", "def": "today"},
+                        {"t": "我", "py": "wǒ", "def": "me"}, {"t": "去", "py": "qù", "def": "to go"},
+                        {"t": "。"}]}])
+        self.assertEqual(skill.validate(self.work_dir, 1)["status"], "done")
+        stored = json.loads(skill._chunk_path(self.work_dir, 1, "result").read_text("utf-8"))
+        self.assertEqual([t["t"] for t in stored[0]["tokens"]], ["我", "去", "银行", "。"])
+        self.assertEqual(stored[1]["tokens"][1]["def"], "me")  # written tokens win
+
+    def test_sentence_without_tokens_and_no_draft_is_rejected(self):
+        self.write([{"id": "p0s0", "translation": "I go to the bank."},
+                    {"id": "p0s1", "translation": "Today I go."}])
+        result = skill.validate(self.work_dir, 1)
+        self.assertEqual(result["status"], "retry")
