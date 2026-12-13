@@ -50,6 +50,7 @@ export function validateTextFile(raw: unknown): ValidationResult {
             return { ok: false, error: `Token "${tok.t}" in ${sent.id} has no entry in words.` }
           }
           sanitizeProvenance(tok)
+          sanitizeInContext(tok)
         }
       }
     }
@@ -86,6 +87,26 @@ export function sanitizeProvenance(w: Record<string, unknown>): void {
   if (source !== 'glossary' || !isObj(glossary) || !nonEmpty(glossary.file) || !nonEmpty(glossary.source)) {
     delete w.glossary
   }
+}
+
+/** Basis kinds an inContext sense may have: evidence from the text, never a person's identity. */
+const IN_CONTEXT_BASIS_KINDS = ['sentence_context']
+
+/**
+ * An inContext sense is kept only on a dictionary token, and only when well formed; otherwise
+ * it is dropped and the token shows its dictionary gloss alone.
+ */
+export function sanitizeInContext(tok: Record<string, unknown>): void {
+  const sense = tok.inContext
+  if (sense === undefined) return
+  const ok =
+    tok.defSource === 'dictionary' &&
+    isObj(sense) &&
+    nonEmpty(sense.def) &&
+    isObj(sense.basis) &&
+    IN_CONTEXT_BASIS_KINDS.includes(sense.basis.kind as string) &&
+    nonEmpty(sense.basis.note)
+  if (!ok) delete tok.inContext
 }
 
 export function reconstructSentence(tokens: { t: string }[]): string {

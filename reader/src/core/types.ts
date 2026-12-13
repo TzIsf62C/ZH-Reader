@@ -4,6 +4,16 @@ export type ScriptKind = 'simp' | 'trad' | 'mixed'
 export type TokenSource = 'claude' | 'local'
 export type HskLevel = string | null
 
+/**
+ * A sense the text uses that the dictionary lacks, on a dictionary token (大汉 named as a car
+ * model). The token's def stays the dictionary gloss; this is a separate, labeled claim whose
+ * basis quotes the text (kind sentence_context).
+ */
+export interface InContextSense {
+  def: string
+  basis: DefBasis
+}
+
 export interface Token extends DefProvenance {
   /** Text exactly as it appears in the source. */
   t: string
@@ -14,6 +24,8 @@ export interface Token extends DefProvenance {
   src?: TokenSource
   /** True for punctuation, numbers, Latin text and whitespace (non-word tokens). */
   p?: boolean
+  /** Dictionary tokens only: the sense this text uses, when no dictionary sense fits. */
+  inContext?: InContextSense
 }
 
 export interface Sentence {

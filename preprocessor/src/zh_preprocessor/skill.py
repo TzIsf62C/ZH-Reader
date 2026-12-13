@@ -25,7 +25,14 @@ from .glossary import Glossary, GlossaryError, GlossaryRow
 from .data import DATA_DIR
 from .lexicon import Lexicon
 from .pipeline import build_text_file, output_paths
-from .schema import BASIS_KINDS, DEF_SOURCES, UNAVAILABLE, validate_text_file
+from .schema import (
+    BASIS_KINDS,
+    DEF_SOURCES,
+    IN_CONTEXT_BASIS_KINDS,
+    IN_CONTEXT_FIELDS,
+    UNAVAILABLE,
+    validate_text_file,
+)
 from .text import HAN_PATTERN, canonical_simplified, detect_script, is_han_word, normalize_text
 from .text import split_paragraphs, split_sentences
 
@@ -684,6 +691,8 @@ def check_chunk_output(
                 continue
             for error in _definition_errors(written, token, lexicon, context_text, glossary):
                 errors.append(f'{sentence["id"]}: "{token["t"]}" {error}')
+            for error in _in_context_errors(written, token, context_text, glossary):
+                errors.append(f'{sentence["id"]}: "{token["t"]}" {error}')
         accepted.append({"id": sentence["id"], "translation": translation, "tokens": tokens})
 
     if not errors:
@@ -905,6 +914,80 @@ def _definition_errors(
     return errors
 
 
+def _in_context_errors(
+    written: dict, token: dict, context_text: str, glossary: Glossary | None = None
+) -> list[str]:
+    """Check a dictionary token's optional inContext sense and record it on the token.
+
+    inContext is for a sense the text uses that none of the word's CC-CEDICT senses covers
+    (大汉 named as a car model). The token's def stays a dictionary gloss; the sense the
+    text gives is a separate, labeled claim with evidence quoted from the text.
+    """
+    value = written.get("inContext")
+    if value is None:
+        return []
+    if token.get("defSource") != "dictionary":
+        return [
+            'has an "inContext" sense, which only a CC-CEDICT word may carry. A word missing '
+            'from CC-CEDICT takes a "contextual" gloss instead; remove "inContext".'
+        ]
+    row = (
+        glossary.get(token["k"]) or glossary.get(canonical_simplified(token["t"]))
+        if glossary
+        else None
+    )
+    if row is not None:
+        return [
+            f"is in the glossary ({row.file} line {row.line}), so its sense in this text comes "
+            'from there: remove "inContext".'
+        ]
+    shape = '"inContext": {"def": the sense in this text, "basis": {"kind": "sentence_context", "note": the evidence}}'
+    if not isinstance(value, dict) or set(value) - set(IN_CONTEXT_FIELDS):
+        return [f"has a malformed inContext. Write {shape}, or remove it."]
+    errors = []
+    definition, basis = value.get("def"), value.get("basis")
+    if not isinstance(definition, str) or not definition.strip() or definition == UNAVAILABLE:
+        errors.append(f"has an inContext with no sense. Write {shape}, or remove it.")
+    else:
+        definition = definition.strip()
+        if len(definition.split()) > MAX_CONTEXTUAL_WORDS:
+            errors.append(
+                f"has an inContext sense of {len(definition.split())} words; the limit is "
+                f"{MAX_CONTEXTUAL_WORDS}. Shorten it."
+            )
+        if definition.lower() == token["def"].strip().lower():
+            errors.append(
+                "has an inContext sense equal to its dictionary gloss. Use inContext only "
+                "when no CC-CEDICT sense fits the text; otherwise remove it."
+            )
+    kinds = " or ".join(f'"{kind}"' for kind in IN_CONTEXT_BASIS_KINDS)
+    if (
+        not isinstance(basis, dict)
+        or not isinstance(basis.get("note"), str)
+        or not basis["note"].strip()
+    ):
+        errors.append(f"has an inContext with no valid basis. Write {shape}, or remove it.")
+        return errors
+    kind, note = basis.get("kind"), basis["note"].strip()
+    if kind not in IN_CONTEXT_BASIS_KINDS:
+        errors.append(
+            f"has an inContext basis kind {json.dumps(kind)}; it must be {kinds}, with "
+            "evidence quoted from the text. inContext never identifies a person."
+        )
+        return errors
+    if len(note) > MAX_BASIS_NOTE:
+        errors.append(f"has an inContext basis note over {MAX_BASIS_NOTE} characters. Shorten it.")
+    if not _quotes_context(note, token["t"], context_text):
+        errors.append(
+            "has an inContext basis note that quotes nothing from the text. Quote the words "
+            "(two or more characters, other than the word itself) that establish the sense, "
+            "or remove inContext."
+        )
+    if not errors:
+        token["inContext"] = {"def": definition, "basis": {"kind": kind, "note": note}}
+    return errors
+
+
 def _quotes_context(note: str, word: str, text: str) -> bool:
     context = text.replace(word, "\n")
     for run in HAN_PATTERN.findall(note):
@@ -1076,14 +1159,14 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
                     token["k"] = lexicon.key(token["t"], token.get("py"))
                 if token.get("defSource") not in DEF_SOURCES:
                     # A chunk that fell back to local annotation: CC-CEDICT or nothing.
-                    for field in ("defSource", "basis", "glossary"):
+                    for field in ("defSource", "basis", "glossary", "inContext"):
                         token.pop(field, None)
                     usable = token["k"] in lexicon and token.get("def") != UNAVAILABLE
                     token["defSource"] = "dictionary" if usable else "unknown"
                 records.setdefault(token["k"], []).append(
                     {"t": token["t"], "def": token["def"], "source": token["defSource"],
                      "basis": token.get("basis"), "glossary": token.get("glossary"),
-                     "sentenceId": item["id"]}
+                     "inContext": token.get("inContext"), "sentenceId": item["id"]}
                 )
             tokens.append(token)
         return item["translation"], tokens, {"fallback": fallback}
@@ -1145,6 +1228,10 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
             for item in report["glossaryTerms"]
         ],
         "unknownDefinitions": [item["word"] for item in report["unknownDefinitions"]],
+        "inContextGlosses": [
+            {"word": item["word"], "dictionaryDef": item["dictionaryDef"], "def": item["def"]}
+            for item in report["inContextGlosses"]
+        ],
     }
 
 
@@ -1185,6 +1272,7 @@ def _apply_provenance(
     glosses: list[dict] = []
     terms: list[dict] = []
     unknown: list[dict] = []
+    in_context: list[dict] = []
     for key in sorted(words):
         entry = words[key]
         by_source: dict[str, list[dict]] = {}
@@ -1207,6 +1295,7 @@ def _apply_provenance(
         for source in by_source:
             counts[source] += 1
         terms.extend(_group(by_source.get("glossary", []), key, ("glossary",)))
+        in_context.extend(_in_context_group(records.get(key, []), key))
         glosses.extend(_group(by_source.get("contextual", []), key, ("basis",)))
         if "unknown" in by_source:
             unknown.append(
@@ -1222,7 +1311,26 @@ def _apply_provenance(
         "contextualGlosses": [item for item in glosses if item not in referents],
         "glossaryTerms": terms,
         "unknownDefinitions": unknown,
+        "inContextGlosses": in_context,
     }
+
+
+def _in_context_group(records: list[dict], key: str) -> list[dict]:
+    """A dictionary word's inContext senses, one review item per sense and evidence."""
+    grouped: dict[str, dict] = {}
+    for record in records:
+        sense = record.get("inContext")
+        if not sense:
+            continue
+        signature = json.dumps([record["def"], sense], ensure_ascii=False, sort_keys=True)
+        group = grouped.setdefault(
+            signature,
+            {"word": key, "t": record["t"], "dictionaryDef": record["def"], "def": sense["def"],
+             "basis": dict(sense["basis"]), "sentenceIds": []},
+        )
+        if record["sentenceId"] not in group["sentenceIds"]:
+            group["sentenceIds"].append(record["sentenceId"])
+    return list(grouped.values())
 
 
 # ---------------------------------------------------------------------------

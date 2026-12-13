@@ -11,6 +11,23 @@ Every word token has a definition source, `defSource`:
 
 "Unknown" is a correct answer. A confident guess is the worst outcome: when you are unsure between `contextual` and `unknown`, choose `unknown`.
 
+## A dictionary word used in a sense its entry lacks: `inContext`
+
+Sometimes the text uses a CC-CEDICT word in a sense none of its senses covers: 大汉 named as a car model (the dictionary has "burly fellow" and "Han Dynasty"), 理想 as a car brand, or a given name such as 建国 that is also a word ("to found a country"). The token still takes a `dictionary` gloss from its senses, and may also carry an `inContext` sense:
+
+```json
+{"t": "大汉", "py": "Dàhàn", "def": "Han Dynasty",
+ "inContext": {"def": "car model name",
+               "basis": {"kind": "sentence_context", "note": "p10s0: “大汉”的车型名称"}}}
+```
+
+- Only when **no** dictionary sense fits the text. Never for nuance, paraphrase or a sense one of the candidates already gives: pick that candidate instead.
+- `def`: 12 words or fewer, different from the dictionary gloss. For a name, give only the kind of name ("male given name", "car brand name"), as in "Names" below.
+- `basis.kind` is always `sentence_context`, and the note quotes two or more characters from the text, other than the word itself, that establish the sense. `inContext` never identifies a person: a name the dictionary pins to someone else gets "personal name", not who they are.
+- Not on a word with a glossary row (the glossary gives its sense), and not on `contextual`, `glossary` or `unknown` tokens.
+
+The reader shows the dictionary gloss first, with "In this text: car model name" beneath it and the note under "Why?". Vocab keeps the dictionary gloss. The report lists every `inContext` sense in `inContextGlosses` for review.
+
 ## Evidence the chunk gives you
 
 Each chunk input has a `gaps` list with one entry per word that is missing from CC-CEDICT:
@@ -59,7 +76,7 @@ Component evidence alone does not make a gloss safe. 叽萌 has dictionary parts
 
 ## Never
 
-- Change or replace a dictionary word's definition. Validation rejects a dictionary gloss that shares no word (or four-letter stem) with its CC-CEDICT senses, and lists the senses to choose from.
+- Change or replace a dictionary word's definition. Validation rejects a dictionary gloss that shares no word (or four-letter stem) with its CC-CEDICT senses, and lists the senses to choose from. A sense the text uses that the dictionary lacks goes in `inContext`, never into the dictionary gloss ("car model (lit. Han Dynasty)" is a replaced definition, even though it shares a word).
 - Mark a dictionary word `contextual` or `unknown`, or a missing word `dictionary`.
 - Present a guess as a dictionary fact. Contextual glosses are kept separate: each token keeps its own `defSource` and `basis`, and the assembled `words` entry keeps `def: "[definition unavailable]"`. The report lists identified referents first, then other contextual glosses, for review.
 

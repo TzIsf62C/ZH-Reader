@@ -1590,3 +1590,170 @@ class DraftCommandTests(unittest.TestCase):
                     {"id": "p0s1", "translation": "Today I go."}])
         result = skill.validate(self.work_dir, 1)
         self.assertEqual(result["status"], "retry")
+
+
+SINK_SENSE = {"def": "housing for the filter", "basis": {
+    "kind": "sentence_context", "note": "followed by 下面的滤水器 (the filter beneath it)"}}
+
+
+class InContextTests(unittest.TestCase):
+    """inContext: a sense the text uses that a dictionary word's CC-CEDICT senses lack."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+        self.lexicon = Lexicon(FIXTURES / "dictionary-gaps-cedict.txt", self.fixture.hsk)
+
+    def tearDown(self):
+        self.fixture.close()
+
+    def check(self, sink=None, filter_token=None, glossary=None):
+        """Validate GAP_SENTENCE with the given 水槽 and 滤水器 tokens; return (accepted, errors)."""
+        tokens = [known(t) for t in ("她", "发现")]
+        tokens.append(sink or known("水槽"))
+        tokens += [known("下面"), known("的")]
+        tokens.append(filter_token or gap_token(
+            "滤水器", "water filter", defSource="contextual", basis=FILTER_BASIS))
+        tokens += [known("坏"), known("了"), {"t": "。"}]
+        chunk = {"sentences": [{"id": "p0s0", "text": GAP_SENTENCE}]}
+        output = [{"id": "p0s0", "translation": "T.", "tokens": tokens}]
+        return skill.check_chunk_output(chunk, output, self.lexicon, glossary=glossary)
+
+    def sink(self, **sense):
+        return gap_token("水槽", "sink", inContext={**SINK_SENSE, **sense})
+
+    def test_valid_sense_is_kept_beside_the_dictionary_gloss(self):
+        accepted, errors = self.check(self.sink())
+        self.assertEqual(errors, [])
+        token = next(t for t in accepted[0]["tokens"] if t["t"] == "水槽")
+        self.assertEqual((token["def"], token["defSource"]), ("sink", "dictionary"))
+        self.assertEqual(token["inContext"], SINK_SENSE)
+
+    def test_dictionary_gloss_is_still_checked(self):
+        bad = gap_token("水槽", "garage", inContext=SINK_SENSE)
+        errors = self.check(bad)[1]
+        self.assertTrue(any("matches no CC-CEDICT sense" in e for e in errors), errors)
+
+    def test_only_dictionary_words_take_a_sense(self):
+        filter_token = gap_token("滤水器", "water filter", defSource="contextual",
+                                 basis=FILTER_BASIS, inContext=SINK_SENSE)
+        errors = self.check(filter_token=filter_token)[1]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("only a CC-CEDICT word", errors[0])
+
+    def test_malformed_senses_are_rejected(self):
+        cases = {
+            "not an object": "housing",
+            "extra key": {**SINK_SENSE, "source": "x"},
+            "no def": {"basis": SINK_SENSE["basis"]},
+            "placeholder": {**SINK_SENSE, "def": skill.UNAVAILABLE},
+            "same as gloss": {**SINK_SENSE, "def": "Sink"},
+            "too long": {**SINK_SENSE, "def": " ".join(["word"] * 13)},
+            "no basis": {"def": "housing"},
+            "empty note": {**SINK_SENSE, "basis": {"kind": "sentence_context", "note": " "}},
+        }
+        for name, sense in cases.items():
+            with self.subTest(name):
+                errors = self.check(gap_token("水槽", "sink", inContext=sense))[1]
+                self.assertTrue(errors, name)
+                self.assertTrue(all("水槽" in e for e in errors), errors)
+
+    def test_only_sentence_context_is_accepted_as_basis(self):
+        for kind in ("identified_referent", "components", "transparent_compound", "intuition"):
+            with self.subTest(kind):
+                sense = {**SINK_SENSE, "basis": {"kind": kind, "note": "下面的滤水器"}}
+                errors = self.check(gap_token("水槽", "sink", inContext=sense))[1]
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn('must be "sentence_context"', errors[0])
+
+    def test_note_must_quote_the_text(self):
+        for note in ("a common fixture", "水槽 is a sink"):
+            with self.subTest(note):
+                sense = {**SINK_SENSE, "basis": {"kind": "sentence_context", "note": note}}
+                errors = self.check(gap_token("水槽", "sink", inContext=sense))[1]
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("quotes nothing from the text", errors[0])
+
+    def test_glossary_words_take_their_sense_from_the_glossary(self):
+        path = self.fixture.root / "test-domain.tsv"
+        path.write_text(GLOSSARY_TSV.rsplit("水槽\tterm", 1)[0], encoding="utf-8")
+        errors = self.check(self.sink(), glossary=Glossary([path]))[1]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("is in the glossary", errors[0])
+
+    def test_schema_rejects_a_misplaced_or_malformed_sense(self):
+        def document(token):
+            return {
+                "schemaVersion": 1, "textId": "t", "title": "t", "script": "simp",
+                "createdAt": "2026-01-01",
+                "stats": {"wordCount": 1, "uniqueWords": 1, "hskCoverage": {}},
+                "paragraphs": [{"sentences": [{"id": "p0s0", "translation": "", "tokens": [
+                    {"t": "水槽", "k": "水槽", "py": "x", "src": "claude", **token}]}]}],
+                "words": {"水槽": {"simp": "水槽", "trad": "水槽", "py": "x", "def": "sink",
+                                  "countInText": 1, "hsk": None, "defSource": "dictionary"}},
+            }
+        good = {"def": "sink", "defSource": "dictionary", "inContext": SINK_SENSE}
+        self.assertEqual(validate_text_file(document(good)), [])
+        cases = {
+            "contextual token": {**good, "defSource": "contextual",
+                                 "basis": SINK_SENSE["basis"]},
+            "no source": {"def": "sink", "inContext": SINK_SENSE},
+            "referent basis": {**good, "inContext": {**SINK_SENSE, "basis": REFERENT_BASIS}},
+            "extra key": {**good, "inContext": {**SINK_SENSE, "x": 1}},
+        }
+        for name, token in cases.items():
+            with self.subTest(name):
+                self.assertTrue(validate_text_file(document(token)))
+
+    def test_assemble_keeps_the_sense_and_lists_it_for_review(self):
+        result = skill.prepare(
+            FIXTURES / "dictionary-gaps.txt", output_dir=self.fixture.root / "out",
+            work_root=self.fixture.root / "work", cedict=FIXTURES / "dictionary-gaps-cedict.txt",
+            hsk=self.fixture.hsk,
+        )
+        work_dir = Path(result["workDir"])
+        chunk = json.loads(skill._chunk_path(work_dir, 1, "input").read_text("utf-8"))
+        output = []
+        for sentence in chunk["sentences"]:
+            tokens = []
+            for token in sentence["tokens"]:
+                t = token["t"]
+                if "py" not in token:
+                    tokens.append({"t": t})
+                elif t == "一杯":
+                    tokens += [known("一"), known("杯")]
+                elif t == "水槽":
+                    tokens.append(self.sink())
+                elif t in GAP_ANNOTATIONS:
+                    default_def, source, basis = GAP_ANNOTATIONS[t]
+                    tokens.append(gap_token(t, default_def, defSource=source,
+                                            **({"basis": basis} if basis else {})))
+                else:
+                    tokens.append(known(t))
+            output.append({"id": sentence["id"], "translation": "T.", "tokens": tokens})
+        skill._chunk_path(work_dir, 1, "output").write_text(
+            json.dumps(output, ensure_ascii=False), encoding="utf-8")
+        validation = skill.validate(work_dir, 1)
+        self.assertEqual(validation["status"], "done", validation["errors"])
+
+        assembled = skill.assemble(work_dir)
+        self.assertEqual(assembled["inContextGlosses"],
+                         [{"word": "水槽", "dictionaryDef": "sink", "def": "housing for the filter"}])
+        report = json.loads(Path(assembled["report"]).read_text("utf-8"))
+        self.assertEqual(report["inContextGlosses"][0]["basis"], SINK_SENSE["basis"])
+        self.assertEqual(report["inContextGlosses"][0]["sentenceIds"], ["p0s1"])
+        # A dictionary word with a context sense is still counted as dictionary only.
+        self.assertEqual(report["definitionSources"]["contextual"], 4)
+
+        data = json.loads(Path(assembled["json"]).read_text("utf-8"))
+        self.assertEqual(validate_text_file(data), [])
+        self.assertEqual(data["words"]["水槽"]["defSource"], "dictionary")
+        self.assertNotIn("inContext", data["words"]["水槽"])
+        sinks = [t for p in data["paragraphs"] for s in p["sentences"] for t in s["tokens"]
+                 if t.get("k") == "水槽"]
+        self.assertEqual([t.get("inContext") for t in sinks], [SINK_SENSE])
+        if shutil.which("node"):
+            checked = reader_validation(data)
+            self.assertTrue(checked["ok"])
+            sink = next(t for p in checked["data"]["paragraphs"] for s in p["sentences"]
+                        for t in s["tokens"] if t.get("k") == "水槽")
+            self.assertEqual(sink["inContext"], SINK_SENSE)

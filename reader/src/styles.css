@@ -411,6 +411,11 @@ input[type='number'] {
   font-size: 16px;
 }
 
+.info-panel .in-context {
+  margin: 2px 0;
+  font-size: 16px;
+}
+
 .info-panel .translation {
   margin-top: 6px;
   padding-top: 6px;

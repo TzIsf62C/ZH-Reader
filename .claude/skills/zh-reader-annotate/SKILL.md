@@ -71,6 +71,7 @@ Read one chunk at a time and keep chunk contents out of your chat replies. Brief
 Each word token has a `defSource`. Details, basis kinds and the evidence format are in [reference/dictionary-gaps.md](reference/dictionary-gaps.md).
 
 - **`dictionary`**: the word is in CC-CEDICT. Gloss it from one of its `candidates`, reusing the dictionary's wording. Never overwrite or replace a dictionary definition. `defSource` may be omitted.
+- **`inContext`** (on a `dictionary` token): only when the text uses the word in a sense none of its senses covers (大汉 named as a car model). Keep the dictionary gloss and add `"inContext": {"def", "basis": {"kind": "sentence_context", "note"}}`, quoting the text. Never use it to identify a person. See "A dictionary word used in a sense its entry lacks" in [reference/dictionary-gaps.md](reference/dictionary-gaps.md).
 - **`contextual`**: allowed only for a word missing from CC-CEDICT, with a gloss of 12 words or fewer and a `basis` (`components`, `transparent_compound`, `sentence_context` or `identified_referent`, plus a note naming the evidence). Build it only from the chunk's `gaps` evidence or the text itself, never from your own recognition of a word. First check whether the word should be split into its CC-CEDICT parts instead (see "Segmentation" in the annotation rules); only names and fixed proper terms stay as one token.
 - **`glossary`**: only with a `--glossary` file, for a token that matches one of its `term` or `override` rows. The `def` keeps a word of the row's `english`; no `basis`. A glossary term may not be tagged `contextual` or `unknown`. See step 5 of [reference/glossaries.md](reference/glossaries.md).
 - **`unknown`**: `def` is exactly `[definition unavailable]`. Required for idioms, dialect, slang, classical phrases and rare terms unless a basis clearly supports a gloss.
@@ -96,7 +97,7 @@ Finish with a short report that contains:
 - the sentence count and the chunk count
 - the chunks that fell back to local annotation (`chunksFallbackToLocal`), or "none"
 - the counts by definition source (`definitionSources`: dictionary, contextual, glossary, unknown); a word used with more than one source counts under each
-- every identified referent (`identifiedReferents`) first, since these name real people, then every other contextual gloss with its basis (`contextualGlosses`) and every unknown word (`unknownDefinitions`), for the user to review; the full evidence notes are in the report file
+- every identified referent (`identifiedReferents`) first, since these name real people, then every other contextual gloss with its basis (`contextualGlosses`), every `inContext` sense beside its dictionary gloss (`inContextGlosses`) and every unknown word (`unknownDefinitions`), for the user to review; the full evidence notes are in the report file
 - the words missing from HSK (`unmatchedHskWords`); list them, truncating to about 30 with a total count if longer
 - with a domain glossary: its path, the matched terms (`glossaryTerms`), the rows added in this run, and gaps still `unknown` that could be added
 - a reminder to import the `.json` file in the reader's Library

@@ -50,6 +50,14 @@ A word token may also carry `defSource` (`dictionary`, `contextual`, `glossary` 
  "basis": {"kind": "transparent_compound", "note": "滤 to filter + 水 water + 器 device"}}
 ```
 
+A dictionary token may also carry `inContext: {"def", "basis"}`, a sense the text uses that its CC-CEDICT senses lack. Its `def` stays the dictionary gloss. See "A dictionary word used in a sense its entry lacks" in [dictionary-gaps.md](dictionary-gaps.md):
+
+```json
+{"t": "大汉", "py": "Dàhàn", "def": "Han Dynasty",
+ "inContext": {"def": "car model name",
+               "basis": {"kind": "sentence_context", "note": "p10s0: “大汉”的车型名称"}}}
+```
+
 ## Assembled output (schema-v1 addendum)
 
 Each word token keeps these fields in the assembled file, because occurrences of one word can come from different sources (an `override` glossed from the glossary in one sentence and from CC-CEDICT in another). The scripts add `glossary: {"file", "source"}` to glossary tokens (the glossary's file name and the row's source URL or `derived`), and `dictionary` or `unknown` to tokens of chunks that fell back to local annotation.
@@ -57,6 +65,8 @@ Each word token keeps these fields in the assembled file, because occurrences of
 Every word entry in the `words` map also gets a word-level `defSource`, describing its `def`:
 - `dictionary` for a word in CC-CEDICT, whose `def` is the dictionary definition, even when some occurrences are glossed from a glossary override.
 - Otherwise `glossary` (with the first occurrence's `glossary` marker) if any occurrence is glossary, then `contextual` (with the first `basis`), then `unknown`. These entries keep `def: "[definition unavailable]"`.
+
+A dictionary token keeps its `inContext` sense; word entries never carry one. The report lists each sense in `inContextGlosses` (word, dictionary gloss, sense, basis, sentence ids).
 
 The reader shows the tapped token's `defSource` as the definition's source label, with the basis note or glossary source on demand. It falls back to the entry's provenance for files whose tokens have none. A reader that doesn't know these fields ignores them. API-mode output does not include them.
 
@@ -69,6 +79,7 @@ A sentence written without `tokens` takes its tokens from the chunk's draft (`dr
 3. Joining every `t` gives `text` exactly, character for character. A changed, dropped, added or script-converted character fails this check. (`銀行` written as `银行` in a traditional text fails.)
 4. A token is either all Chinese characters, with non-empty `py` and `def`, or contains no Chinese characters at all and has only `t`. A token that mixes the two, such as `"我。"`, fails.
 5. A word in CC-CEDICT is `dictionary` (or has no `defSource`), has no `basis`, and has a `def` that shares a word or four-letter stem with one of its senses (any of them, not only those the input shows). The placeholder is rejected for it.
+5a. An `inContext` sense is allowed only on a word that rule 5 accepts as `dictionary` and that has no glossary row. It has exactly `def` and `basis`. Its `def` is 12 words or fewer, not the placeholder, and not the dictionary gloss itself. Its `basis.kind` is `sentence_context`, and the note is 200 characters or fewer and quotes two or more characters from the text, other than the word itself.
 6. With a `--glossary` file, a word that is not in CC-CEDICT and matches a `term` row, or any word that matches an `override` row, is `glossary`. (An `override` may instead stay `dictionary` where the text uses the dictionary sense.) Its `def` shares a word or four-letter stem with the row's `english`, is 12 words or fewer, and has no `basis`. `glossary` is rejected for a word with no such row, and for a `term` that is in CC-CEDICT; such a `term` follows rule 5.
 7. Any other word not in CC-CEDICT has a `defSource` of `unknown` or `contextual`:
    - `unknown`: `def` is exactly `[definition unavailable]`, with no `basis`.

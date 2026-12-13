@@ -30,7 +30,12 @@ export interface DefinitionView {
   def: string | null
   /** The dictionary definition, when it differs from the one shown. */
   dictionaryDef: string | null
-  /** Evidence for a contextual gloss, or the source of a glossary gloss, shown on demand. */
+  /** The sense this text uses, shown under a dictionary gloss when no dictionary sense fits. */
+  inContext: string | null
+  /**
+   * Evidence for a contextual gloss or an inContext sense, or the source of a glossary gloss,
+   * shown on demand.
+   */
   detail: SourceDetail | null
 }
 
@@ -100,22 +105,33 @@ export function describeDefinition(token: Token, entry: WordEntry): DefinitionVi
 
   if (!provenance.defSource) {
     const label = token.src === 'claude' ? 'Claude' : token.src === 'local' ? 'Local' : null
-    return { source: null, label, def, dictionaryDef, detail: null }
+    return { source: null, label, def, dictionaryDef, inContext: null, detail: null }
   }
   // An occurrence with no gloss (a chunk that fell back to local annotation) is unknown here,
   // not labeled with a source it doesn't show.
   const source: DefSource = def === null ? 'unknown' : provenance.defSource
+  // The dictionary gloss comes first; the sense this text uses is a labeled line beneath it.
+  const sense = source === 'dictionary' ? token.inContext : undefined
   return {
     source,
     label: SOURCE_LABELS[source],
     def: source === 'unknown' ? null : def,
     // A glossary override of a dictionary word still shows the dictionary sense beside it.
     dictionaryDef: source === 'dictionary' || source === 'glossary' ? dictionaryDef : null,
-    detail: source === provenance.defSource ? sourceDetail(provenance) : null,
+    inContext: sense ? sense.def : null,
+    detail: sense
+      ? { kind: 'basis', label: BASIS_LABELS[sense.basis.kind] ?? sense.basis.kind, note: sense.basis.note }
+      : source === provenance.defSource
+        ? sourceDetail(provenance)
+        : null,
   }
 }
 
-/** The provenance to save with a vocab entry, matching what the panel showed. */
+/**
+ * The provenance to save with a vocab entry, matching what the panel showed. A word saved
+ * from a token with an inContext sense keeps its dictionary gloss and source: the sense is
+ * specific to one text.
+ */
 export function vocabProvenance(view: DefinitionView, token: Token, entry: WordEntry): DefProvenance {
   if (!view.source) return {}
   const provenance = provenanceOf(token, entry)

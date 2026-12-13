@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
-import { describeDefinition, vocabProvenance } from '../core/definition.ts'
+import { SOURCE_LABELS, describeDefinition, vocabProvenance } from '../core/definition.ts'
 import { wordStatus } from '../core/stats.ts'
 import type { Token, WordEntry } from '../core/types.ts'
 import { db } from '../db/db.ts'
@@ -71,6 +71,12 @@ export function InfoPanel({
           {view.def ?? <span className="muted">No definition found</span>}
         </div>
         {view.dictionaryDef && <div className="muted">Dictionary: {view.dictionaryDef}</div>}
+        {view.inContext && (
+          <div className="in-context" data-testid="in-context">
+            In this text: {view.inContext}{' '}
+            <span className="badge source contextual">{SOURCE_LABELS.contextual}</span>
+          </div>
+        )}
         <SourceDetail key={key} detail={view.detail} />
         <div className="btn-row">
           <span data-testid="word-status">

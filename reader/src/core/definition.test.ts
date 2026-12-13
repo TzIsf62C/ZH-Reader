@@ -23,6 +23,7 @@ describe('describeDefinition', () => {
       label: 'Dictionary',
       def: 'I',
       dictionaryDef: 'I; me',
+      inContext: null,
       detail: null,
     })
     expect(view('去').dictionaryDef).toBeNull()
@@ -34,6 +35,7 @@ describe('describeDefinition', () => {
       label: 'Contextual',
       def: 'water filter',
       dictionaryDef: null,
+      inContext: null,
       detail: {
         kind: 'basis',
         label: 'From its parts (transparent compound)',
@@ -48,6 +50,7 @@ describe('describeDefinition', () => {
       label: 'Glossary',
       def: 'Lucky Clover Gazette (organization)',
       dictionaryDef: null,
+      inContext: null,
       detail: {
         kind: 'glossary',
         file: 'totk.tsv',
@@ -63,6 +66,7 @@ describe('describeDefinition', () => {
       label: 'Unknown',
       def: null,
       dictionaryDef: null,
+      inContext: null,
       detail: null,
     })
   })
@@ -86,6 +90,7 @@ describe('describeDefinition', () => {
       label: 'Claude',
       def: 'bank',
       dictionaryDef: 'bank; CL:家',
+      inContext: null,
       detail: null,
     })
     const local = describeDefinition({ ...token, def: UNAVAILABLE, src: 'local' }, { ...entry, def: UNAVAILABLE })
@@ -96,6 +101,48 @@ describe('describeDefinition', () => {
     const data = fixture()
     data.words['滤水器'].basis = { kind: 'new_kind', note: 'n' }
     expect(view('滤水器', data).detail).toEqual({ kind: 'basis', label: 'new_kind', note: 'n' })
+  })
+})
+
+describe('inContext senses', () => {
+  const basis = { kind: 'sentence_context', note: 'p10s0: “大汉”的车型名称' }
+  const entry: WordEntry = {
+    simp: '大汉', trad: '大漢', py: 'Dàhàn', def: 'Han Dynasty', countInText: 2, hsk: null,
+    defSource: 'dictionary',
+  }
+  const token = (fields: Partial<Token> = {}): Token => ({
+    t: '大汉', k: '大汉', py: 'Dàhàn', def: 'Han Dynasty', src: 'claude', defSource: 'dictionary',
+    inContext: { def: 'car model name', basis }, ...fields,
+  })
+
+  it('shows the dictionary gloss first and the sense in this text beneath it, with its evidence', () => {
+    expect(describeDefinition(token(), entry)).toEqual({
+      source: 'dictionary',
+      label: 'Dictionary',
+      def: 'Han Dynasty',
+      dictionaryDef: null,
+      inContext: 'car model name',
+      detail: { kind: 'basis', label: 'From the surrounding text', note: basis.note },
+    })
+  })
+
+  it('shows no sense on an occurrence without one', () => {
+    const plain = describeDefinition(token({ inContext: undefined }), entry)
+    expect(plain.inContext).toBeNull()
+    expect(plain.detail).toBeNull()
+  })
+
+  it('ignores a sense on a token that is not a dictionary gloss', () => {
+    const contextual = token({ defSource: 'contextual', basis: { kind: 'components', note: '汉 Han' } })
+    const shown = describeDefinition(contextual, entry)
+    expect(shown.inContext).toBeNull()
+    expect(shown.detail).toEqual({ kind: 'basis', label: 'From its characters', note: '汉 Han' })
+  })
+
+  it('saves the dictionary gloss and source to vocab, not the sense in this text', () => {
+    const shown = describeDefinition(token(), entry)
+    expect(shown.def).toBe('Han Dynasty')
+    expect(vocabProvenance(shown, token(), entry)).toEqual({ defSource: 'dictionary' })
   })
 })
 
@@ -151,6 +198,7 @@ describe('per-token sources', () => {
       label: 'Glossary',
       def: 'Dueling Peaks (place)',
       dictionaryDef: 'Gemini (star sign)',
+      inContext: null,
       detail: { kind: 'glossary', file: 'totk.tsv', source: 'derived', url: null },
     })
     expect(describeDefinition(sign, entry)).toEqual({
@@ -158,6 +206,7 @@ describe('per-token sources', () => {
       label: 'Dictionary',
       def: 'Gemini (star sign)',
       dictionaryDef: null,
+      inContext: null,
       detail: null,
     })
   })
@@ -177,6 +226,7 @@ describe('per-token sources', () => {
     expect(describeDefinition(early, word)).toMatchObject({
       source: 'contextual',
       dictionaryDef: null,
+      inContext: null,
       detail: { kind: 'basis', note: '朋友笑着说' },
     })
   })

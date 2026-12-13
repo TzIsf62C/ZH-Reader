@@ -70,6 +70,31 @@ describe('schema validation', () => {
     expect(okGazette.glossary).toEqual({ file: 'totk.tsv', source: 'derived' })
   })
 
+  it('keeps a well-formed inContext sense on a dictionary token and drops any other', () => {
+    const raw = JSON.parse(
+      readFileSync(new URL('../../e2e/fixtures/def-sources.json', import.meta.url), 'utf8'),
+    )
+    const sense = { def: 'first person', basis: { kind: 'sentence_context', note: '我去银行' } }
+    const [me, go, gazette] = raw.paragraphs[0].sentences[0].tokens
+    Object.assign(me, { defSource: 'dictionary', inContext: sense })
+    Object.assign(go, {
+      defSource: 'dictionary',
+      inContext: { ...sense, basis: { kind: 'identified_referent', note: '我去银行' } },
+    })
+    Object.assign(gazette, {
+      defSource: 'glossary',
+      glossary: { file: 'totk.tsv', source: 'derived' },
+      inContext: sense,
+    })
+    const res = validateTextFile(raw)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const [okMe, okGo, okGazette] = res.data.paragraphs[0].sentences[0].tokens
+    expect(okMe.inContext).toEqual(sense)
+    expect(okGo).not.toHaveProperty('inContext')
+    expect(okGazette).not.toHaveProperty('inContext')
+  })
+
   it('rejects non-objects and missing paragraphs', () => {
     expect(validateTextFile(null).ok).toBe(false)
     expect(validateTextFile({ ...load('sample-simplified.json'), paragraphs: [] }).ok).toBe(false)

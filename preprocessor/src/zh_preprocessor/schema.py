@@ -12,6 +12,11 @@ UNAVAILABLE = "[definition unavailable]"
 # the entry's, and to its plain display when both are absent.
 DEF_SOURCES = ("dictionary", "contextual", "glossary", "unknown")
 BASIS_KINDS = ("components", "transparent_compound", "sentence_context", "identified_referent")
+# A dictionary token may also carry inContext: {"def", "basis"}, a sense the text uses that its
+# CC-CEDICT senses lack (大汉 as a car model). Its def stays the dictionary gloss. Only evidence
+# from the text supports it, and it never identifies a person.
+IN_CONTEXT_BASIS_KINDS = ("sentence_context",)
+IN_CONTEXT_FIELDS = ("def", "basis")
 
 
 def _provenance_errors(key: str, entry: dict) -> list[str]:
@@ -52,8 +57,31 @@ def _basis_ok(basis: Any) -> bool:
     )
 
 
+def in_context_ok(value: Any) -> bool:
+    """True for a well-formed inContext object (the skill's validator checks its evidence)."""
+    return (
+        isinstance(value, dict)
+        and set(value) == set(IN_CONTEXT_FIELDS)
+        and isinstance(value["def"], str)
+        and bool(value["def"].strip())
+        and value["def"] != UNAVAILABLE
+        and _basis_ok(value["basis"])
+        and value["basis"]["kind"] in IN_CONTEXT_BASIS_KINDS
+    )
+
+
 def _token_provenance_errors(token: dict, where: str) -> list[str]:
     """Rules for a word token's own provenance; its def is the gloss written for it."""
+    errors = []
+    if "inContext" in token:
+        if token.get("defSource") != "dictionary":
+            errors.append(f"{where} has an inContext sense but is not dictionary.")
+        elif not in_context_ok(token["inContext"]):
+            errors.append(f"{where} has a malformed inContext sense.")
+    return errors + _source_errors(token, where)
+
+
+def _source_errors(token: dict, where: str) -> list[str]:
     if "defSource" not in token:
         extra = [field for field in ("basis", "glossary") if field in token]
         return [f"{where} has a {extra[0]} without defSource."] if extra else []
