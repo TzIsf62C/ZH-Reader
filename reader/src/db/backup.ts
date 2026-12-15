@@ -1,5 +1,6 @@
 import { sanitizeProvenance, validateTextFile } from '../core/schema.ts'
 import { db, defaultSettings, type ReaderDB } from './db.ts'
+import { quizAttemptOk } from './quiz.ts'
 
 export const BACKUP_FORMAT = 'zh-reader-backup'
 export const BACKUP_VERSION = 1
@@ -13,12 +14,13 @@ export interface Backup {
 
 /** Builds a full backup; the settings snapshot carries the export time. */
 export async function buildBackup(now: number = Date.now(), database: ReaderDB = db): Promise<Backup> {
-  const [texts, textData, wordStats, vocab, readingSessions, settings] = await Promise.all([
+  const [texts, textData, wordStats, vocab, readingSessions, quizAttempts, settings] = await Promise.all([
     database.texts.toArray(),
     database.textData.toArray(),
     database.wordStats.toArray(),
     database.vocab.toArray(),
     database.readingSessions.toArray(),
+    database.quizAttempts.toArray(),
     database.settings.toArray(),
   ])
   const main = settings.find((s) => s.id === 'main') ?? defaultSettings()
@@ -32,6 +34,7 @@ export async function buildBackup(now: number = Date.now(), database: ReaderDB =
       wordStats,
       vocab,
       readingSessions,
+      quizAttempts,
       settings: [{ ...main, lastExportAt: now }],
     },
   }
@@ -68,6 +71,12 @@ export function checkBackup(raw: unknown): BackupCheck {
       sanitizeProvenance(row as Record<string, unknown>)
     }
   }
+  // Quiz attempts came after backup version 1 was defined: a backup without them restores
+  // with none, and a malformed attempt is dropped rather than failing the restore.
+  if (t.quizAttempts !== undefined && !Array.isArray(t.quizAttempts)) {
+    return { ok: false, error: 'The backup has malformed quiz attempts.' }
+  }
+  t.quizAttempts = (t.quizAttempts ?? []).filter(quizAttemptOk)
   return { ok: true, backup: b as Backup }
 }
 
@@ -82,6 +91,7 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
       database.wordStats,
       database.vocab,
       database.readingSessions,
+      database.quizAttempts,
       database.settings,
     ],
     async () => {
@@ -91,6 +101,7 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
         database.wordStats.clear(),
         database.vocab.clear(),
         database.readingSessions.clear(),
+        database.quizAttempts.clear(),
         database.settings.clear(),
       ])
       await database.texts.bulkPut(t.texts as never[])
@@ -98,6 +109,7 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
       await database.wordStats.bulkPut(t.wordStats as never[])
       await database.vocab.bulkPut(t.vocab as never[])
       await database.readingSessions.bulkPut(t.readingSessions as never[])
+      await database.quizAttempts.bulkPut((t.quizAttempts ?? []) as never[])
       const settings = (t.settings as { id?: string }[])[0] ?? {}
       await database.settings.put({ ...defaultSettings(), ...settings, id: 'main' })
     },

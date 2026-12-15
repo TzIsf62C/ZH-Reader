@@ -1,3 +1,4 @@
+import Dexie from 'dexie'
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { validateTextFile } from '../core/schema.ts'
@@ -6,6 +7,7 @@ import { backupReminderDue, buildBackup, checkBackup, restoreBackup } from './ba
 import { createDb, getSettings, updateSettings, type ReaderDB } from './db.ts'
 import { finishText, getLastSession, undoLastFinish } from './finish.ts'
 import { importTexts, storeText } from './importer.ts'
+import { latestQuizAttempts, saveQuizAttempt, scoreQuiz } from './quiz.ts'
 import { addVocab, filterAndSortVocab, removeVocab } from './vocab.ts'
 import { computeTotals, wordStatus } from '../core/stats.ts'
 
@@ -218,6 +220,7 @@ describe('backup and restore', () => {
     await finishText(b.textId, { today: '2026-11-18' }, db)
     await addVocab({ key: '银行', entry: a.words['银行'] }, db)
     await updateSettings({ learnedThreshold: 7, theme: 'dark' }, db)
+    await saveQuizAttempt(a.textId, a.quiz!, [1, 0, 0], 1_699_000_000_000, db)
 
     const backup = await buildBackup(1_700_000_000_000, db)
     const json = JSON.parse(JSON.stringify(backup))
@@ -231,6 +234,7 @@ describe('backup and restore', () => {
     const snapshot = async (d: ReaderDB) => ({
       stats: await d.wordStats.orderBy('key').toArray(),
       sessions: await d.readingSessions.toArray(),
+      quizAttempts: await d.quizAttempts.toArray(),
       vocab: await d.vocab.toArray(),
       texts: await d.texts.toArray(),
       data: await d.textData.toArray(),
@@ -239,6 +243,7 @@ describe('backup and restore', () => {
     const restored = await snapshot(clean)
     const original = await snapshot(db)
     expect(restored).toEqual(original)
+    expect(restored.quizAttempts).toHaveLength(1)
     const s = await getSettings(clean)
     expect(s.learnedThreshold).toBe(7)
     expect(s.theme).toBe('dark')
@@ -271,6 +276,39 @@ describe('backup and restore', () => {
     expect(text.data.words['银行']).not.toHaveProperty('defSource')
   })
 
+  it('restores a backup made before quiz attempts, and drops malformed attempts', async () => {
+    const data = sample('sample-simplified.json')
+    await storeText(data, db)
+    await saveQuizAttempt(data.textId, data.quiz!, [1, 3, 0], 1_699_000_000_000, db)
+    const json = JSON.parse(JSON.stringify(await buildBackup(1_700_000_000_000, db)))
+
+    const old = structuredClone(json)
+    delete old.tables.quizAttempts
+    const oldCheck = checkBackup(old)
+    expect(oldCheck.ok).toBe(true)
+    if (!oldCheck.ok) return
+    const target = createDb(`clean-${++n}`)
+    await target.open()
+    await saveQuizAttempt(data.textId, data.quiz!, [0, 0, 0], 1_698_000_000_000, target)
+    await restoreBackup(oldCheck.backup, target)
+    expect(await target.quizAttempts.count()).toBe(0)
+
+    const good = json.tables.quizAttempts[0]
+    json.tables.quizAttempts.push(
+      { ...good, id: 90, score: 4 },
+      { ...good, id: 91, answers: [1] },
+      { ...good, id: 92, textId: '' },
+      'x',
+    )
+    const check = checkBackup(json)
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    await restoreBackup(check.backup, target)
+    expect(await target.quizAttempts.toArray()).toEqual([good])
+
+    expect(checkBackup({ ...json, tables: { ...json.tables, quizAttempts: {} } }).ok).toBe(false)
+  })
+
   it('rejects files that are not backups', () => {
     expect(checkBackup({ foo: 1 }).ok).toBe(false)
     expect(checkBackup({ format: 'zh-reader-backup', backupVersion: 1, tables: {} }).ok).toBe(false)
@@ -282,5 +320,67 @@ describe('backup and restore', () => {
     expect(backupReminderDue(1000, 14, 1000 + 13 * day)).toBe(false)
     expect(backupReminderDue(1000, 14, 1000 + 14 * day)).toBe(true)
     expect(backupReminderDue(null, 0)).toBe(false)
+  })
+})
+
+describe('quiz attempts', () => {
+  it('scores answers and keeps the latest attempt per text', async () => {
+    const a = sample('sample-simplified.json')
+    const b = sample('sample-traditional.json')
+    // Correct answers in both samples: 1, 3, 0.
+    expect(scoreQuiz(a.quiz!, [1, 3, 0])).toBe(3)
+    expect(scoreQuiz(a.quiz!, [1, 2, 2])).toBe(1)
+
+    const first = await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], 1_000, db)
+    expect(first).toMatchObject({ score: 3, total: 3, answers: [1, 3, 0] })
+    expect(first.id).toBeDefined()
+    await saveQuizAttempt(a.textId, a.quiz!, [0, 3, 1], 3_000, db)
+    await saveQuizAttempt(b.textId, b.quiz!, [1, 0, 0], 2_000, db)
+
+    const latest = await latestQuizAttempts(db)
+    expect(latest.size).toBe(2)
+    expect(latest.get(a.textId)).toMatchObject({ score: 1, takenAt: 3_000 })
+    expect(latest.get(b.textId)).toMatchObject({ score: 2, total: 3 })
+    expect(await db.quizAttempts.count()).toBe(3)
+  })
+
+  it('records the local date and refuses an incomplete attempt', async () => {
+    const a = sample('sample-simplified.json')
+    const at = new Date(2026, 11, 15, 23, 30).getTime()
+    expect((await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], at, db)).date).toBe('2026-12-15')
+    await expect(saveQuizAttempt(a.textId, a.quiz!, [1, 3], at, db)).rejects.toThrow(/Expected 3 answers/)
+    expect(await db.quizAttempts.count()).toBe(1)
+  })
+
+  it('keeps quiz attempts when a finish is undone', async () => {
+    const a = sample('sample-simplified.json')
+    await storeText(a, db)
+    await finishText(a.textId, { today: '2026-12-15' }, db)
+    await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], 1_000, db)
+    expect((await undoLastFinish(db)).status).toBe('undone')
+    expect(await db.quizAttempts.count()).toBe(1)
+  })
+
+  it('upgrades a version-1 database without losing data', async () => {
+    const name = `upgrade-${++n}`
+    const v1 = new Dexie(name)
+    v1.version(1).stores({
+      texts: 'textId, importedAt',
+      textData: 'textId',
+      wordStats: 'key, timesRead',
+      vocab: 'key, savedAt',
+      readingSessions: '++id, textId, completedDate',
+      settings: 'id',
+    })
+    const a = sample('sample-simplified.json')
+    await v1.table('textData').put({ textId: a.textId, data: a })
+    v1.close()
+
+    const upgraded = createDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(2)
+    expect((await upgraded.textData.get(a.textId))?.data.title).toBe(a.title)
+    await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], 1_000, upgraded)
+    expect(await upgraded.quizAttempts.where('textId').equals(a.textId).count()).toBe(1)
   })
 })

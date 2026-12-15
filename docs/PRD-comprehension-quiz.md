@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress (steps 1–2 done) |
+| **Status** | In progress (steps 1–3 done) |
 | **Owner** | ZH Reader maintainer |
 | **Last updated** | 2026-12-15 |
 
@@ -104,8 +104,10 @@ A passing check copies the quiz to `quiz.result.json`, which assembly reads; a f
 
 - `types.ts`: `Quiz`, `QuizQuestion`; optional `TextFile.quiz`.
 - `schema.ts`: a malformed quiz is dropped whole, not an import error, and unknown quiz fields are removed. The reader accepts any number of questions; the 3–5 rule is enforced when the skill writes the file.
-- `db.ts`: version 2 adds `quizAttempts` (`++id, textId, takenAt`): text, date, score, total, answers.
-- `backup.ts`: includes `quizAttempts`; a version-1 backup without it still restores.
+- `db.ts`: version 2 adds `quizAttempts` (`++id, textId, takenAt`): text, time, local date, score, total and the option chosen for each question. Existing data is kept on upgrade.
+- `db/quiz.ts`: scores and saves a completed attempt (refusing one without an answer per question), and returns the latest attempt per text for the library.
+- `backup.ts`: includes `quizAttempts`, still as backup version 1. A backup without the table restores with no attempts; malformed attempt rows are dropped.
+- Deleting a text, like undoing a finish, keeps its quiz attempts, as it keeps reading history.
 
 ### 4.2 End card
 
@@ -168,6 +170,6 @@ Base every question on one of these.
 
 1. Schema and types on both sides, including the reader's quiz sanitizing; samples with a quiz. **Done.**
 2. `quiz.py`, checks, assembly, skill docs, Python tests. **Done.**
-3. Reader data: database, backup.
+3. Reader data: database, backup. **Done.**
 4. Reader screens: end card, quiz screen, library score.
 5. End-to-end test and a real run on one text.

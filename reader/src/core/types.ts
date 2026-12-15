@@ -173,6 +173,20 @@ export interface ReadingSession {
   counts: Record<string, number>
 }
 
+/** One completed quiz on a text. A quiz left partway is not saved. */
+export interface QuizAttempt {
+  id?: number
+  textId: string
+  /** When the last question was answered (ms since epoch). */
+  takenAt: number
+  /** Local calendar date, YYYY-MM-DD. */
+  date: string
+  score: number
+  total: number
+  /** The option index chosen for each question, in order. */
+  answers: number[]
+}
+
 export interface GoalEntry {
   weekStart: string
   goalDays: number

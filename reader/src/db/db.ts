@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type {
+  QuizAttempt,
   ReadingSession,
   Settings,
   TextData,
@@ -14,6 +15,7 @@ export type ReaderDB = Dexie & {
   wordStats: EntityTable<WordStat, 'key'>
   vocab: EntityTable<VocabEntry, 'key'>
   readingSessions: EntityTable<ReadingSession, 'id'>
+  quizAttempts: EntityTable<QuizAttempt, 'id'>
   settings: EntityTable<Settings, 'id'>
 }
 
@@ -26,6 +28,10 @@ export function createDb(name = 'zh-reader'): ReaderDB {
     vocab: 'key, savedAt',
     readingSessions: '++id, textId, completedDate',
     settings: 'id',
+  })
+  // Version 2 adds quiz attempts; existing tables are unchanged.
+  db.version(2).stores({
+    quizAttempts: '++id, textId, takenAt',
   })
   return db
 }
@@ -48,7 +54,15 @@ export function defaultSettings(): Settings {
 
 export const db: ReaderDB = createDb()
 
-export const TEXT_TABLES = ['texts', 'textData', 'wordStats', 'vocab', 'readingSessions', 'settings'] as const
+export const TEXT_TABLES = [
+  'texts',
+  'textData',
+  'wordStats',
+  'vocab',
+  'readingSessions',
+  'quizAttempts',
+  'settings',
+] as const
 
 /** Read-only (safe inside live queries); missing values fall back to defaults. */
 export async function getSettings(database: ReaderDB = db): Promise<Settings> {
