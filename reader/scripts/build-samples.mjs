@@ -52,7 +52,23 @@ function tokenize(spec, src) {
   })
 }
 
-function build({ title, script, paragraphs }) {
+const HSK_LEVELS = ['1', '2', '3', '4', '5', '6', '7-9']
+
+// The quiz reader level: the lowest HSK level whose words, with all lower levels, make up
+// at least 90% of the word tokens that have an HSK level. Words outside HSK are ignored.
+function quizLevel(words) {
+  const counts = Object.fromEntries(HSK_LEVELS.map((l) => [l, 0]))
+  for (const w of Object.values(words)) if (w.hsk) counts[w.hsk] += w.countInText
+  const total = Object.values(counts).reduce((a, b) => a + b, 0)
+  let covered = 0
+  for (const level of HSK_LEVELS) {
+    covered += counts[level]
+    if (total && covered / total >= 0.9) return `HSK${level}`
+  }
+  return 'HSK7-9'
+}
+
+function build({ title, script, paragraphs, questions }) {
   const words = {}
   const out = paragraphs.map((sentences, pi) => ({
     sentences: sentences.map((s, si) => ({
@@ -88,6 +104,7 @@ function build({ title, script, paragraphs }) {
     stats: { wordCount, uniqueWords: Object.keys(words).length, hskCoverage },
     paragraphs: out,
     words,
+    ...(questions && { quiz: { level: quizLevel(words), questions } }),
   }
 }
 
@@ -119,9 +136,63 @@ const trad = [
   ],
 ]
 
+const q = (kind, question, options, answer) => ({ kind, q: question, options, answer })
+
+const simpQuiz = [
+  q('main_idea', '这篇短文主要讲了什么？', [
+    '作者去银行，很快就换好了钱',
+    '作者去银行换钱，但是没有换成',
+    '作者去银行，想找回丢了的护照',
+    '作者在银行帮工作人员工作',
+  ], 1),
+  q('inference', '为什么作者那天没有换到钱？', [
+    '银行的人太多了',
+    '银行那天不开门',
+    '工作人员不客气',
+    '作者没有带需要的东西',
+  ], 3),
+  q('vocabulary', '“我考试没考好，有点儿失望。”这句话中的“失望”是什么意思？', [
+    '因为事情不像希望的那样，所以不高兴',
+    '因为太累了，所以想休息',
+    '因为害怕，所以不敢说话',
+    '因为生气，所以大声说话',
+  ], 0),
+]
+
+const tradQuiz = [
+  q('main_idea', '這篇短文主要講了什麼？', [
+    '作者去銀行，很快就換好了錢',
+    '作者去銀行換錢，但是沒有換成',
+    '作者去銀行，想找回丟了的護照',
+    '作者在銀行幫工作人員工作',
+  ], 1),
+  q('inference', '為什麼作者那天沒有換到錢？', [
+    '銀行的人太多了',
+    '銀行那天不開門',
+    '工作人員不客氣',
+    '作者沒有帶需要的東西',
+  ], 3),
+  q('vocabulary', '「我考試沒考好，有點兒失望。」這句話中的「失望」是什麼意思？', [
+    '因為事情不像希望的那樣，所以不高興',
+    '因為太累了，所以想休息',
+    '因為害怕，所以不敢說話',
+    '因為生氣，所以大聲說話',
+  ], 0),
+]
+
 const files = {
-  'sample-simplified.json': build({ title: '去银行 (simplified sample)', script: 'simp', paragraphs: simp }),
-  'sample-traditional.json': build({ title: '在銀行 (traditional sample)', script: 'trad', paragraphs: trad }),
+  'sample-simplified.json': build({
+    title: '去银行 (simplified sample)',
+    script: 'simp',
+    paragraphs: simp,
+    questions: simpQuiz,
+  }),
+  'sample-traditional.json': build({
+    title: '在銀行 (traditional sample)',
+    script: 'trad',
+    paragraphs: trad,
+    questions: tradQuiz,
+  }),
 }
 
 // A long text (about 5,000 characters) for pagination and performance checks.

@@ -17,6 +17,14 @@ BASIS_KINDS = ("components", "transparent_compound", "sentence_context", "identi
 # from the text supports it, and it never identifies a person.
 IN_CONTEXT_BASIS_KINDS = ("sentence_context",)
 IN_CONTEXT_FIELDS = ("def", "basis")
+# Optional comprehension quiz (schema-v1 addendum, written by the skill): 3-5 multiple-choice
+# questions in the text's script. The skill's quiz check adds the content rules (script, mix
+# of kinds, answer positions); this checks only the structure.
+QUIZ_KINDS = ("main_idea", "inference", "vocabulary")
+QUIZ_MIN_QUESTIONS = 3
+QUIZ_MAX_QUESTIONS = 5
+QUIZ_OPTION_COUNT = 4
+QUIZ_QUESTION_FIELDS = ("kind", "q", "options", "answer")
 
 
 def _provenance_errors(key: str, entry: dict) -> list[str]:
@@ -104,6 +112,49 @@ def _source_errors(token: dict, where: str) -> list[str]:
     return errors
 
 
+def _nonempty(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def quiz_errors(quiz: Any) -> list[str]:
+    """Structural errors in a quiz object; an empty list when it is well formed."""
+    if not isinstance(quiz, dict) or set(quiz) != {"level", "questions"}:
+        return ["The quiz must be an object with exactly level and questions."]
+    errors = []
+    if not _nonempty(quiz["level"]):
+        errors.append("The quiz has a missing or empty level.")
+    questions = quiz["questions"]
+    if not isinstance(questions, list):
+        return errors + ["The quiz questions must be a list."]
+    if not QUIZ_MIN_QUESTIONS <= len(questions) <= QUIZ_MAX_QUESTIONS:
+        errors.append(
+            f"The quiz has {len(questions)} questions; it needs "
+            f"{QUIZ_MIN_QUESTIONS} to {QUIZ_MAX_QUESTIONS}."
+        )
+    for number, question in enumerate(questions, start=1):
+        where = f"Quiz question {number}"
+        if not isinstance(question, dict) or set(question) != set(QUIZ_QUESTION_FIELDS):
+            errors.append(f"{where} must have exactly {', '.join(QUIZ_QUESTION_FIELDS)}.")
+            continue
+        if question["kind"] not in QUIZ_KINDS:
+            errors.append(f"{where} has an invalid kind (expected {', '.join(QUIZ_KINDS)}).")
+        if not _nonempty(question["q"]):
+            errors.append(f"{where} has an empty question.")
+        options = question["options"]
+        if (
+            not isinstance(options, list)
+            or len(options) != QUIZ_OPTION_COUNT
+            or not all(_nonempty(option) for option in options)
+        ):
+            errors.append(f"{where} needs exactly {QUIZ_OPTION_COUNT} non-empty options.")
+        elif len({option.strip() for option in options}) != len(options):
+            errors.append(f"{where} has duplicate options.")
+        answer = question["answer"]
+        if isinstance(answer, bool) or not isinstance(answer, int) or not 0 <= answer < QUIZ_OPTION_COUNT:
+            errors.append(f"{where} has an invalid answer (expected 0 to {QUIZ_OPTION_COUNT - 1}).")
+    return errors
+
+
 def validate_text_file(data: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(data, dict):
@@ -115,6 +166,8 @@ def validate_text_file(data: Any) -> list[str]:
             errors.append(f"Missing or invalid {field}.")
     if data.get("script") not in {"simp", "trad", "mixed"}:
         errors.append("Invalid script (expected simp, trad or mixed).")
+    if "quiz" in data:
+        errors.extend(quiz_errors(data["quiz"]))
 
     stats = data.get("stats")
     if not isinstance(stats, dict):

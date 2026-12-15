@@ -68,6 +68,15 @@ Every word entry in the `words` map also gets a word-level `defSource`, describi
 
 A dictionary token keeps its `inContext` sense; word entries never carry one. The report lists each sense in `inContextGlosses` (word, dictionary gloss, sense, basis, sentence ids).
 
+The assembled file may also carry a top-level `quiz`: a multiple-choice comprehension quiz on the whole text, in the text's script. `level` is the reader level the wording targets; each of the 3–5 questions has a `kind` (`main_idea`, `inference` or `vocabulary`), the stem `q`, exactly 4 distinct `options` (shown as A–D) and `answer`, the index (0–3) of the correct option. The reader drops a malformed quiz and imports the text without it.
+
+```json
+"quiz": {"level": "HSK3", "questions": [
+  {"kind": "main_idea", "q": "这篇短文主要讲了什么？",
+   "options": ["作者去银行，很快就换好了钱", "作者去银行换钱，但是没有换成",
+               "作者去银行，想找回丢了的护照", "作者在银行帮工作人员工作"], "answer": 1}]}
+```
+
 The reader shows the tapped token's `defSource` as the definition's source label, with the basis note or glossary source on demand. It falls back to the entry's provenance for files whose tokens have none. A reader that doesn't know these fields ignores them. API-mode output does not include them.
 
 ## Validation (`validate.py`)

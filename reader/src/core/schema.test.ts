@@ -113,6 +113,57 @@ describe('schema validation', () => {
     expect(res.data.paragraphs[0].sentences[0].tokens[0]).not.toHaveProperty('inContext')
   })
 
+  it('keeps a well-formed quiz', () => {
+    const res = validateTextFile(load('sample-traditional.json'))
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.quiz?.level).toBe('HSK3')
+    expect(res.data.quiz?.questions).toHaveLength(3)
+    expect(res.data.quiz?.questions[0]).toMatchObject({ kind: 'main_idea', answer: 1 })
+    expect(res.data.quiz?.questions[0].options).toHaveLength(4)
+  })
+
+  it('imports a text without a quiz', () => {
+    const res = validateTextFile(load('sample-long.json'))
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.data).not.toHaveProperty('quiz')
+  })
+
+  it('removes unknown quiz fields', () => {
+    const raw = load('sample-simplified.json')
+    raw.quiz.plan = { ideas: ['x'] }
+    raw.quiz.questions[0].note = 'x'
+    const res = validateTextFile(raw)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.quiz).not.toHaveProperty('plan')
+    expect(res.data.quiz?.questions[0]).not.toHaveProperty('note')
+  })
+
+  it.each([
+    ['not an object', (quiz: Record<string, unknown>) => Object.assign(quiz, { questions: 'x' })],
+    ['no questions', (quiz: { questions: unknown[] }) => quiz.questions.splice(0)],
+    ['empty level', (quiz: Record<string, unknown>) => Object.assign(quiz, { level: '' })],
+    ['bad kind', (quiz: { questions: Record<string, unknown>[] }) => (quiz.questions[1].kind = 'recall')],
+    ['empty stem', (quiz: { questions: Record<string, unknown>[] }) => (quiz.questions[1].q = ' ')],
+    ['three options', (quiz: { questions: { options: string[] }[] }) => quiz.questions[1].options.pop()],
+    ['empty option', (quiz: { questions: { options: string[] }[] }) => (quiz.questions[1].options[2] = '')],
+    [
+      'duplicate options',
+      (quiz: { questions: { options: string[] }[] }) =>
+        (quiz.questions[1].options[2] = quiz.questions[1].options[0]),
+    ],
+    ['answer out of range', (quiz: { questions: Record<string, unknown>[] }) => (quiz.questions[1].answer = 4)],
+    ['answer as letter', (quiz: { questions: Record<string, unknown>[] }) => (quiz.questions[1].answer = 'B')],
+    ['fractional answer', (quiz: { questions: Record<string, unknown>[] }) => (quiz.questions[1].answer = 1.5)],
+  ])('drops the whole quiz, but imports the text, when it has %s', (_name, edit) => {
+    const raw = load('sample-simplified.json')
+    edit(raw.quiz)
+    const res = validateTextFile(raw)
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.data).not.toHaveProperty('quiz')
+  })
+
   it('rejects non-objects and missing paragraphs', () => {
     expect(validateTextFile(null).ok).toBe(false)
     expect(validateTextFile({ ...load('sample-simplified.json'), paragraphs: [] }).ok).toBe(false)

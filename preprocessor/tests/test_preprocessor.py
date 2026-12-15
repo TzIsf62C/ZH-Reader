@@ -2041,3 +2041,61 @@ class InContextTests(unittest.TestCase):
             sink = next(t for p in checked["data"]["paragraphs"] for s in p["sentences"]
                         for t in s["tokens"] if t.get("k") == "水槽")
             self.assertEqual(sink["inContext"], SINK_SENSE)
+
+
+def _quiz_question(answer: int = 0, kind: str = "main_idea") -> dict:
+    return {"kind": kind, "q": "这篇短文主要讲了什么？",
+            "options": ["甲", "乙", "丙", "丁"], "answer": answer}
+
+
+def _text_with_quiz(quiz) -> dict:
+    return {
+        "schemaVersion": 1, "textId": "t", "title": "t", "script": "simp",
+        "createdAt": "2026-01-01",
+        "stats": {"wordCount": 1, "uniqueWords": 1, "hskCoverage": {"1": 1.0}},
+        "paragraphs": [{"sentences": [{"id": "p0s0", "translation": "", "tokens": [
+            {"t": "我", "k": "我", "py": "wǒ", "def": "I", "src": "claude"}]}]}],
+        "words": {"我": {"simp": "我", "trad": "我", "py": "wǒ", "def": "I",
+                         "countInText": 1, "hsk": "1"}},
+        "quiz": quiz,
+    }
+
+
+class QuizSchemaTests(unittest.TestCase):
+    def valid_quiz(self) -> dict:
+        return {"level": "HSK3", "questions": [
+            _quiz_question(1, "main_idea"), _quiz_question(3, "inference"),
+            _quiz_question(0, "vocabulary")]}
+
+    def test_accepts_a_well_formed_quiz_and_a_file_without_one(self):
+        self.assertEqual(validate_text_file(_text_with_quiz(self.valid_quiz())), [])
+        data = _text_with_quiz(None)
+        del data["quiz"]
+        self.assertEqual(validate_text_file(data), [])
+
+    def test_rejects_malformed_quizzes(self):
+        def changed(edit):
+            quiz = self.valid_quiz()
+            edit(quiz)
+            return quiz
+
+        first = lambda quiz: quiz["questions"][0]  # noqa: E731
+        cases = {
+            "not an object": [],
+            "extra field": changed(lambda q: q.update(plan={})),
+            "empty level": changed(lambda q: q.update(level=" ")),
+            "too few": changed(lambda q: q["questions"].pop()),
+            "too many": changed(lambda q: q["questions"].extend([_quiz_question()] * 3)),
+            "bad kind": changed(lambda q: first(q).update(kind="recall")),
+            "empty stem": changed(lambda q: first(q).update(q="")),
+            "three options": changed(lambda q: first(q)["options"].pop()),
+            "empty option": changed(lambda q: first(q)["options"].__setitem__(2, " ")),
+            "duplicate options": changed(lambda q: first(q)["options"].__setitem__(1, "甲")),
+            "answer out of range": changed(lambda q: first(q).update(answer=4)),
+            "answer as letter": changed(lambda q: first(q).update(answer="B")),
+            "answer as bool": changed(lambda q: first(q).update(answer=True)),
+            "missing answer": changed(lambda q: first(q).pop("answer")),
+        }
+        for name, quiz in cases.items():
+            with self.subTest(name):
+                self.assertTrue(validate_text_file(_text_with_quiz(quiz)))

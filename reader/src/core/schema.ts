@@ -1,5 +1,11 @@
 import { UNAVAILABLE } from './definition.ts'
-import { DEF_SOURCES, SUPPORTED_SCHEMA_VERSION, type DefSource, type TextFile } from './types.ts'
+import {
+  DEF_SOURCES,
+  SUPPORTED_SCHEMA_VERSION,
+  type DefSource,
+  type QuizKind,
+  type TextFile,
+} from './types.ts'
 
 export type ValidationResult = { ok: true; data: TextFile } | { ok: false; error: string }
 
@@ -63,6 +69,7 @@ export function validateTextFile(raw: unknown): ValidationResult {
   }
 
   for (const w of Object.values(words)) sanitizeProvenance(w as Record<string, unknown>)
+  sanitizeQuiz(raw)
 
   const data = raw as unknown as TextFile
   for (const para of data.paragraphs) {
@@ -109,6 +116,47 @@ export function sanitizeInContext(tok: Record<string, unknown>): void {
     IN_CONTEXT_BASIS_KINDS.includes(sense.basis.kind as string) &&
     nonEmpty(sense.basis.note)
   if (!ok) delete tok.inContext
+}
+
+const QUIZ_KINDS: readonly QuizKind[] = ['main_idea', 'inference', 'vocabulary']
+const QUIZ_OPTION_COUNT = 4
+
+function quizQuestionOk(q: unknown): boolean {
+  if (!isObj(q) || !QUIZ_KINDS.includes(q.kind as QuizKind) || !nonEmpty(q.q)) return false
+  const options = q.options
+  if (!Array.isArray(options) || options.length !== QUIZ_OPTION_COUNT || !options.every(nonEmpty)) {
+    return false
+  }
+  if (new Set(options.map((o: string) => o.trim())).size !== options.length) return false
+  return Number.isInteger(q.answer) && (q.answer as number) >= 0 && (q.answer as number) < options.length
+}
+
+/**
+ * The quiz is optional, so a malformed one never fails an import: the whole quiz is dropped
+ * and the text shows no Take Quiz button. Unknown fields are removed.
+ */
+export function sanitizeQuiz(raw: Record<string, unknown>): void {
+  const quiz = raw.quiz
+  if (quiz === undefined) return
+  const ok =
+    isObj(quiz) &&
+    nonEmpty(quiz.level) &&
+    Array.isArray(quiz.questions) &&
+    quiz.questions.length > 0 &&
+    quiz.questions.every(quizQuestionOk)
+  if (!ok) {
+    delete raw.quiz
+    return
+  }
+  raw.quiz = {
+    level: quiz.level,
+    questions: (quiz.questions as Record<string, unknown>[]).map(({ kind, q, options, answer }) => ({
+      kind,
+      q,
+      options,
+      answer,
+    })),
+  }
 }
 
 export function reconstructSentence(tokens: { t: string }[]): string {

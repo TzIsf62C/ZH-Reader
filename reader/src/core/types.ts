@@ -81,6 +81,26 @@ export interface WordEntry extends DefProvenance {
   hsk: HskLevel
 }
 
+/** What a quiz question tests (schema-v1 addendum, written by the annotation skill). */
+export type QuizKind = 'main_idea' | 'inference' | 'vocabulary'
+
+export interface QuizQuestion {
+  kind: QuizKind
+  /** The question stem, in the text's script. */
+  q: string
+  /** Four options, shown as A–D. */
+  options: string[]
+  /** Index of the correct option. */
+  answer: number
+}
+
+/** A multiple-choice comprehension quiz on the whole text. Absent in API-mode and older files. */
+export interface Quiz {
+  /** The reader level the wording targets, e.g. HSK3. */
+  level: string
+  questions: QuizQuestion[]
+}
+
 export interface TextStats {
   wordCount: number
   uniqueWords: number
@@ -96,6 +116,7 @@ export interface TextFile {
   stats: TextStats
   paragraphs: Paragraph[]
   words: Record<string, WordEntry>
+  quiz?: Quiz
 }
 
 export interface TextMeta {

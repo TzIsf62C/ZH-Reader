@@ -1,0 +1,169 @@
+# PRD: Comprehension Quiz
+
+| | |
+|---|---|
+| **Status** | In progress (step 1 done) |
+| **Owner** | ZH Reader maintainer |
+| **Last updated** | 2026-12-14 |
+
+## 1. Overview
+
+### Goal
+
+While annotating a text, the annotation skill also writes 3–5 multiple-choice reading comprehension questions in Chinese. The reader offers the quiz at the end of the text and shows the latest score in the library.
+
+### Non-goals
+
+- Quizzes from the API mode or local mode of `zh-preprocessor`. Their files have no quiz, and the reader hides Take Quiz for them.
+- Tappable (annotated) words in the quiz. The quiz text is plain Chinese.
+- Explanations or English translations of questions.
+
+### Decisions
+
+| Topic | Decision |
+|---|---|
+| Pipelines | Only the in-session skill (`zh-reader-annotate`) writes a quiz. |
+| Reader level | Derived from the text's HSK makeup (see 3.2). |
+| Required | `assemble.py` refuses without a valid quiz unless run with `--no-quiz`. |
+| Take Quiz on a finished text | Shows the "Count it again?" dialog; Count again and Don't count both go on to the quiz. |
+| Scores | Retakes allowed. Every completed attempt is saved; the library shows the latest. A quiz left partway is not saved. |
+| Feedback | After a click, the choice is marked right or wrong and the correct option is highlighted. |
+| Undo last finish | Undoes the finish only; quiz attempts are kept. |
+
+## 2. Output format (schema-v1 addendum)
+
+An optional top-level `quiz` field. It does not change `textId`. Readers that don't know it ignore it.
+
+```json
+"quiz": {
+  "level": "HSK4",
+  "questions": [
+    {"kind": "main_idea", "q": "作者认为……？",
+     "options": ["……", "……", "……", "……"], "answer": 2}
+  ]
+}
+```
+
+- `level`: the reader level the wording targets, e.g. `HSK3` or `HSK7-9`.
+- `questions`: 3–5 items.
+  - `kind`: `main_idea`, `inference` or `vocabulary`.
+  - `q`: the question stem.
+  - `options`: exactly 4 non-empty, distinct strings, shown as A–D.
+  - `answer`: index of the correct option, 0–3.
+- The question text uses the text's script (simplified or traditional).
+
+The skill's planning notes (central ideas and key words) go into `report.json`, not the reader file.
+
+## 3. Annotation skill
+
+### 3.1 Workflow
+
+A new step after all chunks are validated, before assembly:
+
+1. `quiz.py "<workDir>"` prints the reader level, the script, the source text path and the output path (`<workDir>/quiz.json`).
+2. Claude reads the whole source text, identifies 2–4 central ideas and 2–3 key words, and writes `quiz.json`: `{"plan": {"ideas": [...], "keyWords": [...]}, "questions": [...]}`.
+3. `quiz.py "<workDir>" --check` validates it. Up to 2 retries, as for chunks. If it still fails, Claude reports this and asks the user whether to assemble with `--no-quiz`.
+4. `assemble.py` adds the quiz to the reader file and the plan and questions (with answers) to the report. The final report lists each question and its answer for review.
+
+`SKILL.md` safety rule 3 adds `quiz.py` to the scripts and `quiz.json` to the files Claude may write. The writing guidance lives in `reference/quiz-guidance.md` (section 5), with the level filled in from `quiz.py`.
+
+### 3.2 Reader level
+
+The lowest HSK level L at which words of level ≤ L make up at least 90% of the word tokens that have an HSK level (words outside HSK, mostly names, are ignored). If 90% is never reached, the level is 7–9. Computed from the validated chunks with the same HSK data as `hskCoverage`.
+
+### 3.3 Checks (`quiz.py --check`)
+
+Errors:
+- 3–5 questions; each has a non-empty `q`, 4 non-empty distinct options, `answer` 0–3, and a valid `kind`.
+- At least one question of each kind.
+- Every question and option contains Chinese; no Latin letters except in names.
+- Script: for a `simp` text, OpenCC conversion to simplified changes nothing; for `trad`, conversion to traditional changes nothing. `mixed` texts skip this check.
+- The correct answer is not in the same position in every question.
+- No "all/none of the above" options (以上都…, 以上皆…, 都不对 and similar).
+- No question stem contains its correct option verbatim.
+
+Warnings:
+- The correct option is much longer than the other options.
+- A question or option copies 12 or more consecutive characters from the text.
+
+Semantic quality (tests understanding, plausible distractors, answerable without specifics) is Claude's final self-check, per the guidance.
+
+### 3.4 Other changes
+
+- `schema.py` validates an optional `quiz`.
+- `assemble.py --no-quiz`.
+- Tests: each check rule, assembly with, without and with `--no-quiz`, and the level calculation.
+
+## 4. Reader
+
+### 4.1 Data
+
+- `types.ts`: `Quiz`, `QuizQuestion`; optional `TextFile.quiz`.
+- `schema.ts`: a malformed quiz is dropped whole, not an import error, and unknown quiz fields are removed. The reader accepts any number of questions; the 3–5 rule is enforced when the skill writes the file.
+- `db.ts`: version 2 adds `quizAttempts` (`++id, textId, takenAt`): text, date, score, total, answers.
+- `backup.ts`: includes `quizAttempts`; a version-1 backup without it still restores.
+
+### 4.2 End card
+
+- **Mark as finished**: counts the finish, then returns to the library, which shows a short notice ("Counted 312 words in “…”"). Undo stays on the end card.
+- **Take Quiz** (only when the text has a quiz): counts the finish, then opens `/quiz/:textId`.
+- Repeat-finish dialog: Cancel, Count again, and (from Take Quiz only) Don't count.
+
+### 4.3 Quiz screen (`/quiz/:textId`)
+
+One question at a time with options A–D. A click locks the options, marks the choice right or wrong, highlights the correct option, and shows Next question. After the last answer the attempt is saved immediately, and the score and Return to library are shown.
+
+### 4.4 Library
+
+A quizzed text shows "Quiz 3/5" (latest attempt) in its details row.
+
+### 4.5 Tests
+
+Quiz sanitizing (`schema.test.ts`); saving attempts and latest-score lookup (`db.test.ts`); e2e: finish → quiz → score in library. The simplified and traditional samples carry a quiz.
+
+## 5. Quiz writing guidance
+
+The reader will NOT have the text during the quiz, so this must test understanding, not memory.
+
+**Purpose**
+- Test whether the reader understood the text's central ideas, how they connect, and the key vocabulary.
+- Do not test details a good reader would reasonably forget: names, dates, numbers, minor examples, order of mentions, or exact wording.
+
+**Before writing, identify:**
+1. The 2–4 central ideas a reader must take away.
+2. The 2–3 key vocabulary words or phrases the text depends on (words that, if misunderstood, would damage comprehension).
+
+Base every question on one of these.
+
+**Question mix**
+- 1–2 questions on the main idea or the author's central claim.
+- 1–2 questions on relationships or inference (cause/effect, why something matters, what the author would likely agree with).
+- 1–2 vocabulary questions on the key words identified above. Test the meaning the word has in this text. Do not ask where the word appeared. Prefer asking which option best matches the meaning, or put the word in a NEW sentence and ask what it means there, so the reader shows understanding rather than recall.
+
+**Writing rules**
+- Each question tests one idea, in plain wording. Avoid trick phrasing, double negatives, and "all/none of the above".
+- Because the text is unavailable, make each question self-contained. Give any context the reader needs in the stem, but never put the answer in the stem or in another question.
+- Questions must be answerable by someone who understood the text, and not by someone relying on general knowledge. Ask what "the author argues" or "the passage suggests", not what is generally true.
+- Keep question wording simpler than the text. Do not let the question language become the barrier. Write for the reader level `quiz.py` prints.
+- Exactly one option is clearly correct. It must follow from the text with no extra assumptions.
+- Distractors should be plausible, e.g. common misreadings, partial truths, or ideas the text mentions but doesn't claim. Do not make them silly or obviously wrong.
+- Keep all options similar in length and grammar. Vary the position of the correct answer.
+- No question should depend on another question.
+
+**Final check**
+- Could someone answer correctly after only skimming for keywords? If so, rewrite.
+- Would a reader who understood the text but forgot the specifics still answer correctly? If not, rewrite.
+
+## 6. Known limits
+
+- The quiz shows in the text's own script even when the reader's script display is switched.
+- For a very long text, Claude reads the source in parts to write the quiz, which costs extra plan allowance.
+- Re-importing a text with a new quiz keeps its old scores.
+
+## 7. Build order
+
+1. Schema and types on both sides, including the reader's quiz sanitizing; samples with a quiz. **Done.**
+2. `quiz.py`, checks, assembly, skill docs, Python tests.
+3. Reader data: database, backup.
+4. Reader screens: end card, quiz screen, library score.
+5. End-to-end test and a real run on one text.
