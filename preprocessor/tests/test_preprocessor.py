@@ -15,7 +15,7 @@ from zh_preprocessor.cli import _write_outputs
 from zh_preprocessor.lexicon import Lexicon
 from zh_preprocessor.pipeline import build_text_file
 from zh_preprocessor.schema import validate_text_file
-from zh_preprocessor.text import detect_script, normalize_text, split_sentences
+from zh_preprocessor.text import character_script, detect_script, normalize_text, split_sentences
 
 
 class Fixture:
@@ -77,9 +77,51 @@ class TextProcessingTests(unittest.TestCase):
     def test_detects_simplified_traditional_and_mixed_text(self):
         self.assertEqual(detect_script("银行").script, "simp")
         self.assertEqual(detect_script("銀行").script, "trad")
-        mixed = detect_script("银行和銀行")
+        self.assertEqual(detect_script("Hello").script, "simp")
+        mixed = detect_script("我們今天去銀行換錢了。\n\n我们明天还要去银行换钱。")
         self.assertEqual(mixed.script, "mixed")
         self.assertGreater(mixed.ratio, 0)
+        self.assertEqual(
+            detect_script("我们今天去银行换钱了。\n\n我們明天還要去銀行換錢。").script, "mixed"
+        )
+
+    def test_traditional_characters_that_opencc_rewrites_do_not_make_a_text_mixed(self):
+        # Sentences from annotated traditional texts: 里, 台, 托 and 群 are standard there,
+        # but OpenCC's s2t turns them into 裏, 臺, 託 and 羣.
+        cases = [
+            "《GTA 6》的故事設定在一個以佛羅里達州為靈感的虛構州份。",
+            "《GTA 6》在首發時不會登陸PC平台。",
+            "能與廣大玩家社群一同體驗這款遊戲。",
+            # No traditional-only character here: it counts only toward the main script.
+            "林克走進了遊戲的世界。\n\n在沃托里村附近，有一座很高的塔。",
+        ]
+        for text in cases:
+            with self.subTest(text):
+                self.assertEqual(detect_script(text).script, "trad")
+
+    def test_a_short_or_thin_other_script_sentence_is_not_mixed(self):
+        main = "我們今天去銀行換錢了。" * 3 + "\n\n"
+        # Fewer than 8 Chinese characters: a heading or a short line.
+        self.assertEqual(detect_script(main + "沃托里村 2\n\n我们去银行。").script, "trad")
+        # 8 or more, but only one character specific to the other script (台).
+        self.assertEqual(detect_script(main + "我在平台上看到了很多人。").script, "trad")
+        # Other-script characters next to main-script ones in one sentence.
+        self.assertEqual(detect_script(main + "我们今天去銀行换钱了。").script, "trad")
+        # The same rules from the simplified side.
+        self.assertEqual(detect_script("我们今天去银行换钱了。\n\n銀行。").script, "simp")
+
+    def test_characters_standard_in_both_scripts_are_not_evidence_for_either(self):
+        for character in "台里托准群秘岩余":
+            self.assertIsNone(character_script(character), character)
+        for character in "们银这个":
+            self.assertEqual(character_script(character), "simp", character)
+        for character in "們銀這個裡":
+            self.assertEqual(character_script(character), "trad", character)
+
+    def test_the_majority_of_script_specific_characters_sets_the_main_script(self):
+        text = "銀行換錢。" * 3 + "\n\n银行。"
+        self.assertEqual(detect_script(text).script, "trad")
+        self.assertEqual(detect_script("银行换钱。" * 3 + "\n\n銀行。").script, "simp")
 
     def test_sentence_split_keeps_closing_quotes(self):
         sentences = split_sentences("他说：「好。」然后走！", 0)
@@ -130,7 +172,8 @@ class LocalPipelineTests(unittest.TestCase):
             source, "Sample", "auto", annotate, self.fixture.lexicon
         )
         self.assertEqual(normalized, source)
-        self.assertEqual(data["script"], "mixed")
+        # One word in each script is not a passage in the other script.
+        self.assertEqual(data["script"], "simp")
         self.assertEqual(data["words"]["银行"]["countInText"], 2)
         self.assertEqual(data["words"]["银行"]["hsk"], "3")
         self.assertEqual(data["stats"]["wordCount"], 4)
