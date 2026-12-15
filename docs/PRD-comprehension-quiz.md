@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress (steps 1–4 done) |
+| **Status** | Complete |
 | **Owner** | ZH Reader maintainer |
 | **Last updated** | 2026-12-15 |
 
@@ -167,6 +167,7 @@ Base every question on one of these.
 - The quiz shows in the text's own script even when the reader's script display is switched.
 - For a very long text, Claude reads the source in parts to write the quiz, which costs extra plan allowance.
 - Re-importing a text with a new quiz keeps its old scores.
+- A reader who already knows the topic can answer some questions from background knowledge rather than the text (seen in the step 5 run on a news article).
 
 ## 7. Build order
 
@@ -174,4 +175,4 @@ Base every question on one of these.
 2. `quiz.py`, checks, assembly, skill docs, Python tests. **Done.**
 3. Reader data: database, backup. **Done.**
 4. Reader screens: end card, quiz screen, library score. **Done.**
-5. End-to-end test and a real run on one text.
+5. End-to-end test and a real run on one text. **Done.** A traditional BBC news article (75 sentences, 4 chunks, no fallback) got an HSK6 quiz of 5 questions that passed its check with no warnings. Taken in the reader: the questions covered the main points and key vocabulary, and the quiz screen and library score worked. They felt easy to a reader who knew the topic.
