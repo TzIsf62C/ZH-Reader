@@ -6,15 +6,20 @@ import { db } from '../db/db.ts'
 import { finishText, getLastSession, undoLastFinish } from '../db/finish.ts'
 import { Modal } from './Modal.tsx'
 
+type Intent = 'finish' | 'quiz'
+
 export function EndCard({
   textId,
   title,
+  hasQuiz,
   left,
   width,
   active,
 }: {
   textId: string
   title: string
+  /** Shows Take Quiz, which finishes the text and then starts its quiz. */
+  hasQuiz: boolean
   left: number
   width: number
   active: boolean
@@ -22,15 +27,17 @@ export function EndCard({
   const navigate = useNavigate()
   const meta = useLiveQuery(() => db.texts.get(textId), [textId])
   const lastSession = useLiveQuery(() => getLastSession(), [])
-  const [confirmDate, setConfirmDate] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<{ date: string; intent: Intent } | null>(null)
   const [message, setMessage] = useState('')
 
-  async function finish(confirmRepeat: boolean) {
+  const startQuiz = () => navigate(`/quiz/${textId}`)
+
+  async function finish(intent: Intent, confirmRepeat: boolean) {
     const res = await finishText(textId, { confirmRepeat })
-    if (res.status === 'needs-confirmation') setConfirmDate(res.lastDate)
-    else if (res.status === 'finished') {
-      setMessage(`Counted ${res.session.wordCount} words.`)
-    }
+    if (res.status === 'needs-confirmation') setConfirm({ date: res.lastDate, intent })
+    else if (res.status === 'missing') setMessage('This text is no longer in the library.')
+    else if (intent === 'quiz') startQuiz()
+    else navigate('/', { state: { notice: `Counted ${res.session.wordCount} words in “${title}”.` } })
   }
 
   async function undo() {
@@ -46,9 +53,14 @@ export function EndCard({
       <p className="muted">
         {meta?.finishedCount ? `Finished ×${meta.finishedCount}` : 'Not finished yet'}
       </p>
-      <button className="primary" onClick={() => void finish(false)}>
+      <button className="primary" onClick={() => void finish('finish', false)}>
         Mark as finished
       </button>
+      {hasQuiz && (
+        <button className="primary" onClick={() => void finish('quiz', false)}>
+          Take Quiz
+        </button>
+      )}
       {canUndo && (
         <button onClick={() => void undo()}>
           Undo last finish ({formatDate(lastSession.completedDate)})
@@ -58,18 +70,28 @@ export function EndCard({
       <div role="status" aria-live="polite" data-testid="finish-message">
         {message}
       </div>
-      {confirmDate && (
+      {confirm && (
         <Modal
           title="Finish again?"
-          onClose={() => setConfirmDate(null)}
+          onClose={() => setConfirm(null)}
           actions={
             <>
-              <button onClick={() => setConfirmDate(null)}>Cancel</button>
+              <button onClick={() => setConfirm(null)}>Cancel</button>
+              {confirm.intent === 'quiz' && (
+                <button
+                  onClick={() => {
+                    setConfirm(null)
+                    startQuiz()
+                  }}
+                >
+                  Don’t count
+                </button>
+              )}
               <button
                 className="primary"
                 onClick={() => {
-                  setConfirmDate(null)
-                  void finish(true)
+                  setConfirm(null)
+                  void finish(confirm.intent, true)
                 }}
               >
                 Count again
@@ -77,7 +99,8 @@ export function EndCard({
             </>
           }
         >
-          <p>You already finished this on {formatDate(confirmDate)}. Count it again?</p>
+          <p>You already finished this on {formatDate(confirm.date)}. Count it again?</p>
+          {confirm.intent === 'quiz' && <p className="muted">The quiz starts either way.</p>}
         </Modal>
       )}
     </div>

@@ -1,10 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import type { TextFile, TextMeta } from '../core/types.ts'
 import { backupReminderDue } from '../db/backup.ts'
 import { db } from '../db/db.ts'
 import { deleteText, importTexts, type DuplicateDecision, type ImportOutcome } from '../db/importer.ts'
+import { latestQuizAttempts } from '../db/quiz.ts'
 import { useSettings } from './hooks.ts'
 import { Modal } from './Modal.tsx'
 
@@ -33,6 +34,15 @@ export default function Library() {
   const settings = useSettings()
   const texts = useLiveQuery(() => db.texts.orderBy('importedAt').reverse().toArray(), [])
   const hasSessions = useLiveQuery(async () => (await db.readingSessions.count()) > 0, [])
+  const quizScores = useLiveQuery(() => latestQuizAttempts(), [])
+  const location = useLocation()
+  const navigate = useNavigate()
+  // A one-time message from the screen that sent us here (Mark as finished).
+  const [notice] = useState(() => (location.state as { notice?: string } | null)?.notice ?? '')
+  useEffect(() => {
+    // Clear it from history, so going back or reloading doesn't show it again.
+    if (location.state) navigate(location.pathname, { replace: true, state: null })
+  }, [location.state, location.pathname, navigate])
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([])
   const [dup, setDup] = useState<{
     existing: TextMeta
@@ -88,6 +98,11 @@ export default function Library() {
       </div>
 
       <div aria-live="polite">
+        {notice && (
+          <div className="notice" data-testid="library-notice">
+            {notice}
+          </div>
+        )}
         {outcomes.map((o, i) => (
           <div key={i} className={`notice${o.status === 'error' ? ' error' : ''}`}>
             <strong>{o.fileName}</strong>:{' '}
@@ -114,6 +129,11 @@ export default function Library() {
                 <span>{t.length.toLocaleString()} characters</span>
                 <span>{t.wordCount.toLocaleString()} words</span>
                 <span>Finished ×{t.finishedCount}</span>
+                {quizScores?.has(t.textId) && (
+                  <span data-testid="quiz-score">
+                    Quiz {quizScores.get(t.textId)!.score}/{quizScores.get(t.textId)!.total}
+                  </span>
+                )}
               </div>
               <Coverage coverage={t.hskCoverage} />
               <div

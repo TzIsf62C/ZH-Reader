@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress (steps 1–3 done) |
+| **Status** | In progress (steps 1–4 done) |
 | **Owner** | ZH Reader maintainer |
 | **Last updated** | 2026-12-15 |
 
@@ -117,7 +117,9 @@ A passing check copies the quiz to `quiz.result.json`, which assembly reads; a f
 
 ### 4.3 Quiz screen (`/quiz/:textId`)
 
-One question at a time with options A–D. A click locks the options, marks the choice right or wrong, highlights the correct option, and shows Next question. After the last answer the attempt is saved immediately, and the score and Return to library are shown.
+One question at a time with options A–D. A click locks the options, marks the choice right or wrong (✗ and a dashed outline), highlights the correct option (✓ and an accent outline), and shows Next question. Marks never rely on color alone, so they work in every theme. After the last answer the attempt is saved immediately, and the score and Return to library are shown.
+
+The screen is full-screen like the reader (no bottom navigation). A Quit button returns to the library without saving; it is hidden once the score is shown. The text uses the reader's font and font size.
 
 ### 4.4 Library
 
@@ -171,5 +173,5 @@ Base every question on one of these.
 1. Schema and types on both sides, including the reader's quiz sanitizing; samples with a quiz. **Done.**
 2. `quiz.py`, checks, assembly, skill docs, Python tests. **Done.**
 3. Reader data: database, backup. **Done.**
-4. Reader screens: end card, quiz screen, library score.
+4. Reader screens: end card, quiz screen, library score. **Done.**
 5. End-to-end test and a real run on one text.

@@ -376,6 +376,7 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
               <EndCard
                 textId={textId}
                 title={data.title}
+                hasQuiz={!!data.quiz}
                 left={layout.pages * size.w}
                 width={size.w}
                 active={onEnd}

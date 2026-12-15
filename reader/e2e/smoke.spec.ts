@@ -29,6 +29,14 @@ async function openText(page: Page, title: RegExp) {
   await expect(page.getByTestId('page-count')).toContainText(/of|End/)
 }
 
+async function goToEnd(page: Page) {
+  for (let i = 0; i < 12 && !(await page.getByTestId('page-count').textContent())?.includes('End'); i++) {
+    await page.keyboard.press('ArrowRight')
+    await page.waitForTimeout(300)
+  }
+  await expect(page.getByTestId('page-count')).toHaveText('End')
+}
+
 async function setDisplay(page: Page, fn: () => Promise<void>) {
   await page.getByRole('button', { name: 'Display settings' }).click()
   await fn()
@@ -108,19 +116,21 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await page.getByRole('button', { name: 'Add to vocab' }).click()
   await expect(page.getByRole('button', { name: 'In vocab ✓' })).toBeVisible()
 
-  for (let i = 0; i < 12 && !(await page.getByTestId('page-count').textContent())?.includes('End'); i++) {
-    await page.keyboard.press('ArrowRight')
-    await page.waitForTimeout(300)
-  }
-  await expect(page.getByTestId('page-count')).toHaveText('End')
+  await goToEnd(page)
   await page.getByRole('button', { name: 'Mark as finished' }).click()
-  await expect(page.getByTestId('finish-message')).toContainText('Counted 39 words')
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByTestId('library-notice')).toContainText('Counted 39 words in “去银行')
+  await expect(page.getByTestId('library-item')).toContainText('Finished ×1')
 
+  await openText(page, /去银行/)
+  await goToEnd(page)
   await page.getByRole('button', { name: 'Mark as finished' }).click()
   await expect(page.getByRole('dialog')).toContainText('You already finished this on')
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Don’t count' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Cancel' }).click()
 
   await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
+  await expect(page.getByTestId('library-notice')).toHaveCount(0)
   await page.getByRole('link', { name: 'Stats' }).click()
   await expect(page.getByTestId('total-texts')).toHaveText('1')
   await expect(page.getByTestId('total-exposures')).toHaveText('39')
@@ -220,4 +230,80 @@ test('works offline after first load', async ({ page, context, browserName }) =>
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible()
   await context.setOffline(false)
+})
+
+test('take quiz: finishes the text, one question at a time, score in the library', async ({ page }) => {
+  await importFiles(page, 'sample-traditional.json')
+  await openText(page, /在銀行/)
+  await goToEnd(page)
+  await page.getByRole('button', { name: 'Take Quiz' }).click()
+
+  await expect(page).toHaveURL(/\/quiz\//)
+  await expect(page.locator('.nav')).toHaveCount(0)
+  await expect(page.getByTestId('quiz')).toContainText('Question 1 of 3')
+  await expect(page.getByTestId('quiz-question')).toHaveText('這篇短文主要講了什麼？')
+  await expect(page.getByRole('button', { name: 'Next question' })).toHaveCount(0)
+  await expect(page.getByTestId('quiz-feedback')).toHaveText('')
+
+  // Question 1: B is correct.
+  await page.getByRole('button', { name: /^B\./ }).click()
+  await expect(page.getByTestId('quiz-feedback')).toHaveText('✓ Correct')
+  // The answer is locked once chosen.
+  await expect(page.getByRole('button', { name: /^A\./ })).toHaveAttribute('aria-disabled', 'true')
+  await page.getByRole('button', { name: 'Next question' }).click()
+
+  // Question 2: D is correct; choose A.
+  await expect(page.getByTestId('quiz')).toContainText('Question 2 of 3')
+  await page.getByRole('button', { name: /^A\./ }).click()
+  await expect(page.getByTestId('quiz-feedback')).toHaveText('✗ Incorrect. The answer is D.')
+  await expect(page.locator('.quiz-option.correct')).toContainText('作者沒有帶需要的東西')
+  await expect(page.locator('.quiz-option.wrong')).toContainText('銀行的人太多了')
+  await page.getByRole('button', { name: 'Next question' }).click()
+
+  // Question 3 (last): A is correct. No Next; the score and Return to library instead.
+  await page.getByRole('button', { name: /^A\./ }).click()
+  await expect(page.getByRole('button', { name: 'Next question' })).toHaveCount(0)
+  await expect(page.getByTestId('quiz-score')).toHaveText('You got 2 of 3 right.')
+  await page.getByRole('button', { name: 'Return to library' }).click()
+
+  const item = page.getByTestId('library-item')
+  await expect(item.getByTestId('quiz-score')).toHaveText('Quiz 2/3')
+  await expect(item).toContainText('Finished ×1')
+
+  // A retake on a finished text asks whether to count it again; Don't count still starts the quiz.
+  await openText(page, /在銀行/)
+  await goToEnd(page)
+  await page.getByRole('button', { name: 'Take Quiz' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Don’t count' }).click()
+  await expect(page.getByTestId('quiz')).toContainText('Question 1 of 3')
+  for (const letter of ['B', 'D', 'A']) {
+    await page.getByRole('button', { name: new RegExp(`^${letter}\\.`) }).click()
+    if (letter !== 'A') await page.getByRole('button', { name: 'Next question' }).click()
+  }
+  await expect(page.getByTestId('quiz-score')).toHaveText('You got 3 of 3 right.')
+  await page.getByRole('button', { name: 'Return to library' }).click()
+  await expect(item.getByTestId('quiz-score')).toHaveText('Quiz 3/3')
+  await expect(item).toContainText('Finished ×1')
+})
+
+test('a quiz left partway is not saved; texts without a quiz have no Take Quiz', async ({ page }) => {
+  await importFiles(page, 'sample-simplified.json', 'sample-long.json')
+  await openText(page, /去银行/)
+  await goToEnd(page)
+  await page.getByRole('button', { name: 'Take Quiz' }).click()
+  await page.getByRole('button', { name: /^B\./ }).click()
+  await page.getByRole('button', { name: 'Quit quiz' }).click()
+  const simplified = page.getByTestId('library-item').filter({ hasText: /去银行/ })
+  await expect(simplified).toContainText('Finished ×1')
+  await expect(simplified.getByTestId('quiz-score')).toHaveCount(0)
+
+  await page.goto('/#/quiz/not-a-text')
+  await expect(page.getByRole('heading', { name: 'No quiz' })).toBeVisible()
+
+  await page.goto('/')
+  await openText(page, /长文本/)
+  // The end card is pages away (inert), so look for its buttons without the accessibility tree.
+  const endCard = page.getByTestId('end-card')
+  await expect(endCard.locator('button', { hasText: 'Mark as finished' })).toHaveCount(1)
+  await expect(endCard.locator('button', { hasText: 'Take Quiz' })).toHaveCount(0)
 })

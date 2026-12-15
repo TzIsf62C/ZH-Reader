@@ -5,6 +5,7 @@ import { THEMES, themeCssVars } from '../core/themes.ts'
 import { getSettings } from '../db/db.ts'
 import { SettingsContext } from './hooks.ts'
 import Library from './Library.tsx'
+import Quiz from './Quiz.tsx'
 import Reader from './Reader.tsx'
 import SettingsPage from './SettingsPage.tsx'
 import Stats from './Stats.tsx'
@@ -28,7 +29,8 @@ export default function App() {
   }, [])
 
   if (!settings) return null
-  const inReader = pathname.startsWith('/read/')
+  // The reader and the quiz are full-screen, with their own way back to the library.
+  const inReader = pathname.startsWith('/read/') || pathname.startsWith('/quiz/')
 
   return (
     <SettingsContext.Provider value={settings}>
@@ -36,6 +38,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Library />} />
           <Route path="/read/:textId" element={<Reader />} />
+          <Route path="/quiz/:textId" element={<Quiz />} />
           <Route path="/vocab" element={<Vocab />} />
           <Route path="/stats" element={<Stats />} />
           <Route path="/settings" element={<SettingsPage />} />
