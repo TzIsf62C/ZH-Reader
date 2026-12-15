@@ -82,7 +82,7 @@ Setup is the same as above: install the package dependencies (a venv or your sys
 
 > Annotate ~/Downloads/story.txt for the reader, title "Story", traditional script.
 
-The skill runs `zh-preprocessor skill prepare|next|validate|assemble` through its bundled scripts:
+The skill runs `zh-preprocessor skill prepare|next|draft|validate|quiz|assemble` through its bundled scripts:
 
 1. `prepare` normalizes and segments the text and looks up CC-CEDICT candidates, then writes chunks of about 20
    sentences to `~/.cache/zh-reader-preprocessor/work/<hash>/`.
@@ -94,8 +94,11 @@ The skill runs `zh-preprocessor skill prepare|next|validate|assemble` through it
    - the chunk passes schema v1
 
    A chunk that still fails after 2 retries keeps its local annotation.
-4. `assemble` writes `<hash>.json`, `.source.txt` and `.report.json` to `~/Documents/zh-reader-out` by default.
-   It never overwrites existing files unless you ask. Output and work directories inside the repository are refused.
+4. Claude writes a 3–5 question multiple-choice comprehension quiz in the text's script, and `quiz --check`
+   validates it (question mix, script, answer positions, no answer given away). `quiz` prints the reader level the
+   wording targets: the lowest HSK level covering 90% of the text's HSK words.
+5. `assemble` writes `<hash>.json`, `.source.txt` and `.report.json` to `~/Documents/zh-reader-out` by default.
+   It refuses without a checked quiz unless given `--no-quiz`, and never overwrites existing files unless you ask. Output and work directories inside the repository are refused.
 
 Runs are resumable: if a session is interrupted, ask again with the same file, and completed chunks are kept.
 

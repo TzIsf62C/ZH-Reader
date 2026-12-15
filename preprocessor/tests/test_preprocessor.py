@@ -489,7 +489,7 @@ class SkillTests(unittest.TestCase):
         self.assertEqual(result["status"], "fallback")
         self._write(work_dir, 2, self._good_output(work_dir, 2))
         skill.validate(work_dir, 2)
-        assembled = skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
         self.assertEqual(assembled["chunksFallbackToLocal"], [1])
         data = json.loads(Path(assembled["json"]).read_text("utf-8"))
         first = data["paragraphs"][0]["sentences"][0]
@@ -502,13 +502,13 @@ class SkillTests(unittest.TestCase):
     def test_assemble_refuses_pending_chunks(self):
         work_dir, _ = self._prepare()
         with self.assertRaises(skill.SkillError):
-            skill.assemble(work_dir)
+            skill.assemble(work_dir, no_quiz=True)
 
     def test_assemble_matches_local_cli_shape_and_passes_validators(self):
         text = "我去银行。今天我去。\n\n我去银行。"
         work_dir, _ = self._prepare(text=text)
         self._complete(work_dir)
-        assembled = skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
         data = json.loads(Path(assembled["json"]).read_text("utf-8"))
         self.assertEqual(validate_text_file(data), [])
         if shutil.which("node"):
@@ -529,13 +529,13 @@ class SkillTests(unittest.TestCase):
     def test_assemble_without_overwrite_leaves_existing_files_untouched(self):
         work_dir, _ = self._prepare()
         self._complete(work_dir)
-        assembled = skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
         paths = [Path(assembled[key]) for key in ("json", "source", "report")]
         before = [path.read_bytes() for path in paths]
-        exit_code = skill.main(["assemble", str(work_dir)])
+        exit_code = skill.main(["assemble", str(work_dir), "--no-quiz"])
         self.assertEqual(exit_code, 2)
         self.assertEqual([path.read_bytes() for path in paths], before)
-        self.assertEqual(skill.main(["assemble", str(work_dir), "--overwrite"]), 0)
+        self.assertEqual(skill.main(["assemble", str(work_dir), "--overwrite", "--no-quiz"]), 0)
 
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -838,7 +838,7 @@ class DictionaryGapTests(unittest.TestCase):
         validation = skill.validate(work_dir, 1)
         self.assertEqual(validation["status"], "done", validation["errors"])
 
-        assembled = skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
         self.assertEqual(assembled["definitionSources"]["contextual"], 4)
         self.assertEqual(assembled["definitionSources"]["unknown"], 1)
         self.assertEqual(assembled["unknownDefinitions"], ["叽萌"])
@@ -1098,7 +1098,7 @@ class GlossaryTests(unittest.TestCase):
         validation = skill.validate(work_dir, 1)
         self.assertEqual(validation["status"], "done", validation["errors"])
 
-        assembled = skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
         self.assertEqual(assembled["definitionSources"]["glossary"], 2)
         self.assertEqual({item["word"]: item["file"] for item in assembled["glossaryTerms"]},
                          {"叽萌": "test-domain.tsv", "水槽": "test-domain.tsv"})
@@ -1337,7 +1337,7 @@ class TraditionalKeyTests(unittest.TestCase):
         manifest = json.loads((work_dir / skill.MANIFEST).read_text("utf-8"))
         manifest["chunks"][1]["status"] = "fallback"
         (work_dir / skill.MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False), "utf-8")
-        data = json.loads(Path(skill.assemble(work_dir)["json"]).read_text("utf-8"))
+        data = json.loads(Path(skill.assemble(work_dir, no_quiz=True)["json"]).read_text("utf-8"))
         self.assertNotIn("接著", data["words"])
         self.assertEqual(data["words"]["接着"]["countInText"], 2)
 
@@ -2019,7 +2019,7 @@ class InContextTests(unittest.TestCase):
         validation = skill.validate(work_dir, 1)
         self.assertEqual(validation["status"], "done", validation["errors"])
 
-        assembled = skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
         self.assertEqual(assembled["inContextGlosses"],
                          [{"word": "水槽", "dictionaryDef": "sink", "def": "housing for the filter"}])
         report = json.loads(Path(assembled["report"]).read_text("utf-8"))
@@ -2099,3 +2099,173 @@ class QuizSchemaTests(unittest.TestCase):
         for name, quiz in cases.items():
             with self.subTest(name):
                 self.assertTrue(validate_text_file(_text_with_quiz(quiz)))
+
+
+def _good_quiz() -> dict:
+    return {
+        "plan": {"ideas": ["作者常去银行", "作者今天也出门了"], "keyWords": ["银行", "今天"]},
+        "questions": [
+            {"kind": "main_idea", "q": "这段话主要说了什么？",
+             "options": ["作者常常去一个地方办事", "作者一直不喜欢出门", "作者每天在家里工作", "作者想去商店买东西"],
+             "answer": 0},
+            {"kind": "inference", "q": "从这段话看，作者去那个地方是因为什么？",
+             "options": ["朋友在那里等他", "他要去那里上课", "他有事要办", "那里有好吃的"],
+             "answer": 2},
+            {"kind": "vocabulary", "q": "“银行”是做什么的地方？",
+             "options": ["吃饭的地方", "看病的地方", "上课的地方", "存钱的地方"],
+             "answer": 3},
+        ],
+    }
+
+
+SIMP_SOURCE = "我去银行。今天我去。\n\n我去银行。"
+
+
+class QuizCheckTests(unittest.TestCase):
+    def check(self, quiz, source=SIMP_SOURCE, script="simp"):
+        return skill.check_quiz(quiz, source, script)
+
+    def changed(self, edit):
+        quiz = _good_quiz()
+        edit(quiz)
+        return quiz
+
+    def test_accepts_a_good_quiz(self):
+        self.assertEqual(self.check(_good_quiz()), ([], []))
+
+    def test_rejects_quizzes_that_break_a_rule(self):
+        def question(n):
+            return lambda quiz: quiz["questions"][n]
+
+        cases = {
+            "shape": ({"questions": []}, "exactly plan and questions"),
+            "too few ideas": (self.changed(lambda q: q["plan"].update(ideas=["x"])), "plan.ideas"),
+            "key word not in text": (
+                self.changed(lambda q: q["plan"].update(keyWords=["银行", "邮局"])), "邮局"),
+            "structure": (self.changed(lambda q: question(0)(q)["options"].pop()), "4 non-empty"),
+            "kind mix": (self.changed(lambda q: question(2)(q).update(kind="inference")),
+                         "0 vocabulary"),
+            "same position": (self.changed(lambda q: [x.update(answer=0) for x in q["questions"]]
+                                           and [x.update(options=["存钱的地方", "甲", "乙", "丙"])
+                                                for x in q["questions"][2:]]),
+                              "vary its position"),
+            "no Chinese": (self.changed(lambda q: question(0)(q)["options"].__setitem__(1, "...")),
+                           "has no Chinese"),
+            "Latin": (self.changed(lambda q: question(0)(q)["options"].__setitem__(1, "他去ATM")),
+                      "Latin text"),
+            "other script": (self.changed(lambda q: question(0)(q).update(q="這段話主要說了什麼？")),
+                             "traditional characters"),
+            "all of the above": (
+                self.changed(lambda q: question(1)(q)["options"].__setitem__(0, "以上都对")),
+                "all/none"),
+            "answer in stem": (self.changed(lambda q: question(2)(q).update(q="“银行”是存钱的地方吗？")),
+                               "its own correct option"),
+            "answer in another stem": (
+                self.changed(lambda q: question(0)(q).update(q="这段话里，什么是存钱的地方？")),
+                "appears in question 1"),
+            "vocabulary without key word": (
+                self.changed(lambda q: question(2)(q).update(q="“邮局”是做什么的地方？")),
+                "names none of plan.keyWords"),
+        }
+        for name, (quiz, message) in cases.items():
+            with self.subTest(name):
+                errors, _ = self.check(quiz)
+                self.assertTrue(any(message in error for error in errors), errors)
+
+    def test_warns_about_copied_text_and_a_long_correct_option(self):
+        quiz = self.changed(lambda q: q["questions"][0]["options"].__setitem__(
+            0, "我去银行。今天我去。我去银行"))
+        errors, warnings = self.check(quiz)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("copies" in warning for warning in warnings), warnings)
+        self.assertTrue(any("much longer" in warning for warning in warnings), warnings)
+
+    def test_script_check_allows_characters_the_text_itself_uses(self):
+        self.assertEqual(skill._wrong_script("去银行", "trad", "去銀行"), ["银"])
+        self.assertEqual(skill._wrong_script("去银行", "trad", "银"), [])
+        self.assertEqual(skill._wrong_script("去銀行", "mixed", ""), [])
+
+    def test_quiz_level(self):
+        levels = {"我": "1", "去": "1", "银行": "3", "今天": None, "很": "1", "难": "5"}
+        self.assertEqual(skill.quiz_level({"我": 3, "去": 3, "银行": 2, "今天": 9}, levels), "HSK3")
+        self.assertEqual(skill.quiz_level({"很": 9, "难": 1}, levels), "HSK1")
+        self.assertEqual(skill.quiz_level({"很": 8, "难": 2}, levels), "HSK5")
+        self.assertEqual(skill.quiz_level({"今天": 4}, levels), "HSK7-9")
+
+
+class QuizWorkflowTests(unittest.TestCase):
+    setUp = SkillTests.setUp
+    tearDown = SkillTests.tearDown
+    _prepare = SkillTests._prepare
+    _write = SkillTests._write
+    _good_output = SkillTests._good_output
+    _complete = SkillTests._complete
+
+    def _write_quiz(self, work_dir, quiz):
+        (work_dir / skill.QUIZ_FILE).write_text(json.dumps(quiz, ensure_ascii=False), "utf-8")
+
+    def test_info_waits_for_chunks_and_reports_level_and_paths(self):
+        work_dir, _ = self._prepare()
+        with self.assertRaises(skill.SkillError):
+            skill.quiz_info(work_dir)
+        self._complete(work_dir)
+        info = skill.quiz_info(work_dir)
+        self.assertEqual((info["level"], info["script"], info["status"]), ("HSK3", "simp", "pending"))
+        self.assertEqual(info["output"], str(work_dir / "quiz.json"))
+
+    def test_checked_quiz_is_assembled_with_level_and_listed_for_review(self):
+        work_dir, _ = self._prepare()
+        self._complete(work_dir)
+        with self.assertRaises(skill.SkillError):
+            skill.assemble(work_dir)
+        self._write_quiz(work_dir, _good_quiz())
+        self.assertEqual(skill.main(["quiz", str(work_dir), "--check"]), 0)
+        assembled = skill.assemble(work_dir)
+        data = json.loads(Path(assembled["json"]).read_text("utf-8"))
+        self.assertEqual(data["quiz"], {"level": "HSK3", "questions": _good_quiz()["questions"]})
+        self.assertEqual(validate_text_file(data), [])
+        if shutil.which("node"):
+            checked = reader_validation(data)
+            self.assertTrue(checked["ok"])
+            self.assertEqual(checked["data"]["quiz"], data["quiz"])
+        review = assembled["quiz"]
+        self.assertEqual(review["plan"], _good_quiz()["plan"])
+        self.assertEqual([q["answer"] for q in review["questions"]], ["A", "C", "D"])
+        self.assertEqual(review["questions"][0]["options"][1], "B. 作者一直不喜欢出门")
+        report = json.loads(Path(assembled["report"]).read_text("utf-8"))
+        self.assertEqual(report["quiz"], review)
+
+    def test_failed_quiz_needs_no_quiz_to_assemble(self):
+        work_dir, _ = self._prepare()
+        self._complete(work_dir)
+        bad = _good_quiz()
+        bad["questions"][2]["kind"] = "inference"
+        self._write_quiz(work_dir, bad)
+        self.assertEqual(skill.main(["quiz", str(work_dir), "--check"]), 1)
+        self.assertEqual(skill.quiz_check(work_dir)["status"], "retry")
+        result = skill.quiz_check(work_dir)
+        self.assertEqual((result["status"], result["retriesRemaining"]), ("failed", 0))
+        with self.assertRaises(skill.SkillError):
+            skill.assemble(work_dir)
+        assembled = skill.assemble(work_dir, no_quiz=True)
+        data = json.loads(Path(assembled["json"]).read_text("utf-8"))
+        self.assertNotIn("quiz", data)
+        self.assertIsNone(assembled["quiz"])
+
+    def test_a_revised_quiz_replaces_the_checked_one(self):
+        work_dir, _ = self._prepare()
+        self._complete(work_dir)
+        self._write_quiz(work_dir, _good_quiz())
+        self.assertEqual(skill.quiz_check(work_dir)["status"], "done")
+        revised = _good_quiz()
+        revised["questions"][0]["q"] = "这段话主要讲了什么？"
+        self._write_quiz(work_dir, revised)
+        self.assertEqual(skill.quiz_check(work_dir)["status"], "done")
+        data = json.loads(Path(skill.assemble(work_dir)["json"]).read_text("utf-8"))
+        self.assertEqual(data["quiz"]["questions"][0]["q"], "这段话主要讲了什么？")
+        # A failing revision removes the checked quiz rather than keeping a stale one.
+        revised["questions"][0]["options"].pop()
+        self._write_quiz(work_dir, revised)
+        self.assertEqual(skill.quiz_check(work_dir)["status"], "retry")
+        with self.assertRaises(skill.SkillError):
+            skill.assemble(work_dir, overwrite=True)

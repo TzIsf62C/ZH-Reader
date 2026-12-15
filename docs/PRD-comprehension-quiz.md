@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | In progress (step 1 done) |
+| **Status** | In progress (steps 1–2 done) |
 | **Owner** | ZH Reader maintainer |
-| **Last updated** | 2026-12-14 |
+| **Last updated** | 2026-12-15 |
 
 ## 1. Overview
 
@@ -74,19 +74,23 @@ The lowest HSK level L at which words of level ≤ L make up at least 90% of the
 ### 3.3 Checks (`quiz.py --check`)
 
 Errors:
-- 3–5 questions; each has a non-empty `q`, 4 non-empty distinct options, `answer` 0–3, and a valid `kind`.
-- At least one question of each kind.
-- Every question and option contains Chinese; no Latin letters except in names.
-- Script: for a `simp` text, OpenCC conversion to simplified changes nothing; for `trad`, conversion to traditional changes nothing. `mixed` texts skip this check.
+- `quiz.json` has exactly `plan` and `questions`; `plan.ideas` lists 2–4 strings and `plan.keyWords` 2–3 strings that occur in the text.
+- 3–5 questions; each has a valid `kind`, a non-empty `q`, 4 non-empty distinct options and `answer` 0–3.
+- Each kind is used 1 or 2 times.
+- Every question and option contains Chinese. Latin letters are allowed only where the text has the same letters (names).
+- Script: no character that OpenCC converts to the other script, unless the text itself uses that character (台 in a traditional text). `mixed` texts skip this check.
 - The correct answer is not in the same position in every question.
 - No "all/none of the above" options (以上都…, 以上皆…, 都不对 and similar).
-- No question stem contains its correct option verbatim.
+- No question stem contains its own correct option or another question's.
+- Every vocabulary question names one of `plan.keyWords`.
 
 Warnings:
-- The correct option is much longer than the other options.
+- The correct option is more than 1.5 times as long as the longest other option.
 - A question or option copies 12 or more consecutive characters from the text.
 
 Semantic quality (tests understanding, plausible distractors, answerable without specifics) is Claude's final self-check, per the guidance.
+
+A passing check copies the quiz to `quiz.result.json`, which assembly reads; a failing check removes it, so a revision that breaks a rule never leaves a stale quiz behind. Quiz state (status, attempts, errors, warnings) is kept in the manifest, with the same retry budget as chunks.
 
 ### 3.4 Other changes
 
@@ -163,7 +167,7 @@ Base every question on one of these.
 ## 7. Build order
 
 1. Schema and types on both sides, including the reader's quiz sanitizing; samples with a quiz. **Done.**
-2. `quiz.py`, checks, assembly, skill docs, Python tests.
+2. `quiz.py`, checks, assembly, skill docs, Python tests. **Done.**
 3. Reader data: database, backup.
 4. Reader screens: end card, quiz screen, library score.
 5. End-to-end test and a real run on one text.

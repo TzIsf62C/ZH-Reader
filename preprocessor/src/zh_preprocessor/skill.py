@@ -30,10 +30,13 @@ from .schema import (
     DEF_SOURCES,
     IN_CONTEXT_BASIS_KINDS,
     IN_CONTEXT_FIELDS,
+    QUIZ_KINDS,
     UNAVAILABLE,
+    quiz_errors,
     validate_text_file,
 )
-from .text import HAN_PATTERN, canonical_simplified, detect_script, is_han_word, normalize_text
+from .text import HAN_PATTERN, canonical_simplified, canonical_traditional, contains_han
+from .text import detect_script, is_han_word, normalize_text
 from .text import split_paragraphs, split_sentences
 
 DEFAULT_CHUNK_SIZE = 20
@@ -1426,16 +1429,272 @@ def validate(work_dir: Path, number: int) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# quiz
+
+QUIZ_FILE = "quiz.json"
+QUIZ_RESULT_FILE = "quiz.result.json"
+QUIZ_GUIDANCE = "reference/quiz-guidance.md"
+HSK_LEVELS = ("1", "2", "3", "4", "5", "6", "7-9")
+QUIZ_LEVEL_COVERAGE = 0.9
+QUIZ_IDEAS = (2, 4)
+QUIZ_KEY_WORDS = (2, 3)
+QUIZ_KIND_COUNT = (1, 2)
+QUIZ_COPY_LENGTH = 12
+QUIZ_LONG_OPTION_RATIO = 1.5
+_LETTERS = "ABCD"
+_LATIN_RUN = re.compile(r"[A-Za-z]+")
+_ALL_OR_NONE = re.compile(r"以上(?:都|皆|均|全)|(?:都|皆|均)不?(?:对|對|是|正确|正確)$|皆非")
+_EDGE_PUNCTUATION = "。，、！？；：“”「」『』\"'.,!?;: "
+
+
+def quiz_level(counts: dict[str, int], levels: dict[str, str | None]) -> str:
+    """The lowest HSK level whose words, with all lower levels, make up at least 90% of the
+    word tokens that have an HSK level. Words outside HSK (mostly names) are ignored."""
+    by_level = Counter()
+    for key, count in counts.items():
+        level = levels.get(key)
+        if level in HSK_LEVELS:
+            by_level[level] += count
+    total = sum(by_level.values())
+    covered = 0
+    for level in HSK_LEVELS:
+        covered += by_level[level]
+        if total and covered / total >= QUIZ_LEVEL_COVERAGE:
+            return f"HSK{level}"
+    return "HSK7-9"
+
+
+def _quiz_state(manifest: dict) -> dict:
+    return manifest.setdefault("quiz", {"status": "pending", "attempts": 0, "errors": []})
+
+
+def _final_word_counts(work_dir: Path, manifest: dict, lexicon: Lexicon) -> Counter:
+    """Word keys of the finished chunks, counted as assemble counts them."""
+    counts: Counter = Counter()
+    for chunk in manifest["chunks"]:
+        if chunk["status"] == "done":
+            for item in _read_json(_chunk_path(work_dir, chunk["number"], "result")):
+                for token in item["tokens"]:
+                    if not token.get("p"):
+                        counts[lexicon.key(token["t"], token.get("py"))] += 1
+        else:
+            for item in _read_json(_chunk_path(work_dir, chunk["number"], "local")):
+                for token in item["tokens"]:
+                    if not token.get("p"):
+                        counts[lexicon.annotate(token["t"])["k"]] += 1
+    return counts
+
+
+def quiz_info(work_dir: Path) -> dict:
+    """What Claude needs to write the quiz: level, script, and where to read and write."""
+    manifest = _load_manifest(work_dir)
+    pending = [chunk["number"] for chunk in manifest["chunks"] if chunk["status"] == "pending"]
+    if pending:
+        raise SkillError(f"Chunks still pending: {pending}. Finish them before the quiz.")
+    lexicon = _lexicon(manifest)
+    state = _quiz_state(manifest)
+    source = (work_dir / "source.txt").read_text(encoding="utf-8")
+    return {
+        "level": quiz_level(_final_word_counts(work_dir, manifest, lexicon), lexicon.hsk_levels),
+        "script": manifest["script"],
+        "source": str(work_dir / "source.txt"),
+        "sourceCharacters": len(source),
+        "output": str(work_dir / QUIZ_FILE),
+        "status": state["status"],
+        "attempts": state["attempts"],
+        "lastErrors": state["errors"],
+        "guidance": QUIZ_GUIDANCE,
+    }
+
+
+def _wrong_script(text: str, script: str, source: str) -> list[str]:
+    """Characters that belong to the other script and that the text itself never uses."""
+    if script == "mixed":
+        return []
+    convert = canonical_simplified if script == "simp" else canonical_traditional
+    return sorted(
+        {char for char in text if convert(char) != char and char not in source}
+    )
+
+
+def _copied_span(text: str, source: str) -> str | None:
+    compact = re.sub(r"\s+", "", text)
+    for start in range(len(compact) - QUIZ_COPY_LENGTH + 1):
+        span = compact[start : start + QUIZ_COPY_LENGTH]
+        if span in source:
+            return span
+    return None
+
+
+def check_quiz(quiz: Any, source: str, script: str) -> tuple[list[str], list[str]]:
+    """Return (errors, warnings) for the quiz Claude wrote (plan and questions, no level)."""
+    if not isinstance(quiz, dict) or set(quiz) != {"plan", "questions"}:
+        return ["quiz.json must be an object with exactly plan and questions."], []
+    errors: list[str] = []
+    warnings: list[str] = []
+    compact_source = re.sub(r"\s+", "", source)
+
+    plan = quiz["plan"]
+    key_words: list[str] = []
+    if not isinstance(plan, dict) or set(plan) != {"ideas", "keyWords"}:
+        errors.append("plan must be an object with exactly ideas and keyWords.")
+    else:
+        for field, (low, high) in (("ideas", QUIZ_IDEAS), ("keyWords", QUIZ_KEY_WORDS)):
+            items = plan[field]
+            if (
+                not isinstance(items, list)
+                or not low <= len(items) <= high
+                or not all(isinstance(item, str) and item.strip() for item in items)
+            ):
+                errors.append(f"plan.{field} must list {low} to {high} non-empty strings.")
+            elif field == "keyWords":
+                key_words = [item.strip() for item in items]
+                missing = [word for word in key_words if word not in source]
+                if missing:
+                    errors.append(
+                        "plan.keyWords must be written as they appear in the text; not found: "
+                        + ", ".join(missing)
+                    )
+
+    structural = quiz_errors({"level": "-", "questions": quiz["questions"]})
+    if structural:
+        return errors + structural, warnings
+    questions: list[dict] = quiz["questions"]
+
+    kinds = Counter(question["kind"] for question in questions)
+    low, high = QUIZ_KIND_COUNT
+    for kind in QUIZ_KINDS:
+        if not low <= kinds[kind] <= high:
+            errors.append(f"The quiz has {kinds[kind]} {kind} questions; it needs {low} to {high}.")
+    if len({question["answer"] for question in questions}) == 1:
+        errors.append(
+            f"Every correct answer is {_LETTERS[questions[0]['answer']]}; vary its position."
+        )
+
+    for number, question in enumerate(questions, start=1):
+        where = f"Question {number}"
+        stem = question["q"]
+        options = question["options"]
+        correct = options[question["answer"]].strip(_EDGE_PUNCTUATION)
+        for label, text in (("question", stem), *zip(_LETTERS, options)):
+            part = where if label == "question" else f"{where} option {label}"
+            if not contains_han(text):
+                errors.append(f"{part} has no Chinese; write it in Chinese.")
+            latin = [run for run in _LATIN_RUN.findall(text) if run not in source]
+            if latin:
+                errors.append(
+                    f"{part} has Latin text the source doesn't use ({', '.join(latin)}); "
+                    "write it in Chinese."
+                )
+            wrong = _wrong_script(text, script, source)
+            if wrong:
+                other = "traditional" if script == "simp" else "simplified"
+                errors.append(
+                    f"{part} uses {other} characters ({''.join(wrong)}); "
+                    f"write it in the text's script ({script})."
+                )
+            copied = _copied_span(text, compact_source)
+            if copied:
+                warnings.append(
+                    f"{part} copies 「{copied}」 from the text; a reader skimming for keywords "
+                    "could match it. Reword it unless that is intended."
+                )
+        for label, option in zip(_LETTERS, options):
+            if _ALL_OR_NONE.search(option.strip(_EDGE_PUNCTUATION)):
+                errors.append(f"{where} option {label} is an all/none-of-the-above option.")
+        if len(correct) >= 2:
+            if correct in stem:
+                errors.append(f"{where} contains its own correct option in the question.")
+            others = [n for n, other in enumerate(questions, start=1)
+                      if n != number and correct in other["q"]]
+            if others:
+                errors.append(
+                    f"{where}'s correct option appears in question {others[0]}; "
+                    "no question may give away another's answer."
+                )
+        if question["kind"] == "vocabulary" and key_words and not any(
+            word in stem for word in key_words
+        ):
+            errors.append(f"{where} is a vocabulary question but names none of plan.keyWords.")
+        longest_other = max(
+            len(option) for n, option in enumerate(options) if n != question["answer"]
+        )
+        if len(options[question["answer"]]) > QUIZ_LONG_OPTION_RATIO * longest_other:
+            warnings.append(
+                f"{where}'s correct option is much longer than the others; keep options "
+                "similar in length."
+            )
+    return errors, warnings
+
+
+def quiz_check(work_dir: Path) -> dict:
+    manifest = _load_manifest(work_dir)
+    state = _quiz_state(manifest)
+    path = work_dir / QUIZ_FILE
+    if not path.is_file():
+        raise SkillError(f"Write the quiz to {path} before checking it.")
+    warnings: list[str] = []
+    try:
+        quiz = _read_json(path)
+    except json.JSONDecodeError as error:
+        errors = [f"quiz.json is not valid JSON: {error}"]
+    else:
+        source = (work_dir / "source.txt").read_text(encoding="utf-8")
+        errors, warnings = check_quiz(quiz, source, manifest["script"])
+
+    result_path = work_dir / QUIZ_RESULT_FILE
+    if not errors:
+        _write_json(result_path, quiz)
+        state.update(status="done", attempts=0, errors=[], warnings=warnings)
+    else:
+        result_path.unlink(missing_ok=True)
+        state["attempts"] += 1
+        state.update(errors=errors, warnings=warnings)
+        state["status"] = "failed" if state["attempts"] > manifest["retries"] else "pending"
+    _save_manifest(work_dir, manifest)
+    return {
+        "status": "retry" if state["status"] == "pending" else state["status"],
+        "attemptsUsed": state["attempts"],
+        "retriesRemaining": max(0, manifest["retries"] - state["attempts"])
+        if state["status"] == "pending"
+        else 0,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def _quiz_review(quiz: dict) -> list[dict]:
+    return [
+        {
+            "kind": question["kind"],
+            "q": question["q"],
+            "options": [f"{_LETTERS[n]}. {option}" for n, option in enumerate(question["options"])],
+            "answer": _LETTERS[question["answer"]],
+        }
+        for question in quiz["questions"]
+    ]
+
+
+# ---------------------------------------------------------------------------
 # assemble
 
 
-def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
+def assemble(work_dir: Path, *, overwrite: bool = False, no_quiz: bool = False) -> dict:
     from .cli import write_outputs
 
     manifest = _load_manifest(work_dir)
     pending = [chunk["number"] for chunk in manifest["chunks"] if chunk["status"] == "pending"]
     if pending:
         raise SkillError(f"Chunks still pending: {pending}. Annotate and validate them first.")
+    quiz_state = _quiz_state(manifest)
+    quiz = None
+    if not no_quiz:
+        if quiz_state["status"] != "done" or not (work_dir / QUIZ_RESULT_FILE).is_file():
+            raise SkillError(
+                f"The quiz is {quiz_state['status']}. Write and check it with quiz.py, "
+                "or pass --no-quiz to assemble without one."
+            )
+        quiz = _read_json(work_dir / QUIZ_RESULT_FILE)
 
     queue: list[tuple[dict, bool]] = []
     failures: list[str] = []
@@ -1504,6 +1763,20 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
 
     review = _apply_provenance(data["words"], lexicon, records)
     report.update(review)
+    if quiz is not None:
+        level = quiz_level(
+            {key: entry["countInText"] for key, entry in data["words"].items()},
+            {key: entry["hsk"] for key, entry in data["words"].items()},
+        )
+        data["quiz"] = {"level": level, "questions": quiz["questions"]}
+        report["quiz"] = {
+            "level": level,
+            "plan": quiz["plan"],
+            "questions": _quiz_review(quiz),
+            "warnings": quiz_state.get("warnings", []),
+        }
+    else:
+        report["quiz"] = None
 
     report.update(
         {
@@ -1550,6 +1823,7 @@ def assemble(work_dir: Path, *, overwrite: bool = False) -> dict:
             {"word": item["word"], "dictionaryDef": item["dictionaryDef"], "def": item["def"]}
             for item in report["inContextGlosses"]
         ],
+        "quiz": report["quiz"],
     }
 
 
@@ -1689,9 +1963,14 @@ def _parser() -> argparse.ArgumentParser:
     val.add_argument("work_dir", type=Path)
     val.add_argument("chunk", type=int)
 
+    qz = commands.add_parser("quiz", help="Show what the quiz needs, or check the written quiz.")
+    qz.add_argument("work_dir", type=Path)
+    qz.add_argument("--check", action="store_true", help="Validate quiz.json.")
+
     asm = commands.add_parser("assemble", help="Merge chunks and write the three outputs.")
     asm.add_argument("work_dir", type=Path)
     asm.add_argument("--overwrite", action="store_true")
+    asm.add_argument("--no-quiz", action="store_true", help="Assemble without a quiz.")
     return parser
 
 
@@ -1722,8 +2001,17 @@ def main(argv: list[str] | None = None) -> int:
         elif options.command == "validate":
             result = validate(options.work_dir.expanduser(), options.chunk)
             exit_code = 1 if result["status"] == "retry" else 0
+        elif options.command == "quiz":
+            if options.check:
+                result = quiz_check(options.work_dir.expanduser())
+                exit_code = 1 if result["status"] == "retry" else 0
+            else:
+                result = quiz_info(options.work_dir.expanduser())
+                exit_code = 0
         else:
-            result = assemble(options.work_dir.expanduser(), overwrite=options.overwrite)
+            result = assemble(
+                options.work_dir.expanduser(), overwrite=options.overwrite, no_quiz=options.no_quiz
+            )
             exit_code = 0
     except (SkillError, OSError, UnicodeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
