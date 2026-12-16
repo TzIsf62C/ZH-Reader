@@ -35,3 +35,15 @@ export function formatDate(date: string): string {
     day: 'numeric',
   })
 }
+
+/** Month and day, e.g. "Dec 14". */
+export function formatShortDate(date: string): string {
+  const [y, m, d] = parts(date)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+/** Short weekday name, e.g. "Mon". */
+export function formatWeekday(date: string): string {
+  const [y, m, d] = parts(date)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short' })
+}

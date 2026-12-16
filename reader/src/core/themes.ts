@@ -15,7 +15,14 @@ export interface ThemeColors {
   tone2: string
   tone3: string
   tone4: string
+  /** Chart series colors in fixed order (validated for colour-blind separation on bg and panel). */
+  series: string[]
+  /** Chart color for data with no category, e.g. texts of unknown level. */
+  seriesNeutral: string
 }
+
+const SERIES_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2']
+const SERIES_DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef']
 
 export const THEMES: Record<ThemeName, ThemeColors> = {
   light: {
@@ -32,6 +39,8 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     tone2: '#467735',
     tone3: '#4a48ee',
     tone4: '#8c46d0',
+    series: SERIES_LIGHT,
+    seriesNeutral: '#a3a3a3',
   },
   dark: {
     bg: '#000000',
@@ -47,6 +56,8 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     tone2: '#82be6d',
     tone3: '#7170f2',
     tone4: '#9f64d8',
+    series: SERIES_DARK,
+    seriesNeutral: '#6b6b6b',
   },
   sepia: {
     bg: '#f4ecd8',
@@ -62,6 +73,8 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     tone2: '#406c30',
     tone3: '#4846ee',
     tone4: '#8337cd',
+    series: SERIES_LIGHT,
+    seriesNeutral: '#a3967c',
   },
 }
 
@@ -102,5 +115,7 @@ export function themeCssVars(theme: ThemeName): Record<string, string> {
     '--tone2': c.tone2,
     '--tone3': c.tone3,
     '--tone4': c.tone4,
+    ...Object.fromEntries(c.series.map((color, i) => [`--series-${i + 1}`, color])),
+    '--series-neutral': c.seriesNeutral,
   }
 }

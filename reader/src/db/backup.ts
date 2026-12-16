@@ -49,6 +49,9 @@ export type BackupCheck = { ok: true; backup: Backup } | { ok: false; error: str
 
 export function checkBackup(raw: unknown): BackupCheck {
   const b = raw as Partial<Backup> | null
+  if (b && typeof b === 'object' && (b as { format?: unknown }).format === 'zh-reader-texts') {
+    return { ok: false, error: 'This is a texts export, not a backup. Import it from the Library.' }
+  }
   if (!b || typeof b !== 'object' || b.format !== BACKUP_FORMAT) {
     return { ok: false, error: 'This file is not a ZH Reader backup.' }
   }

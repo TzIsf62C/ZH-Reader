@@ -72,11 +72,6 @@ export async function finishText(
   )
 }
 
-export async function getLastSession(database: ReaderDB = db): Promise<ReadingSession | undefined> {
-  const all = await database.readingSessions.toArray()
-  return all.filter((s) => !s.undone).sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0]
-}
-
 /**
  * Reverses sessions and the word counts they added. Runs inside the caller's
  * transaction (texts, wordStats, readingSessions).
@@ -112,22 +107,6 @@ async function undoSessions(sessions: ReadingSession[], database: ReaderDB): Pro
     const meta = await database.texts.get(textId)
     if (meta) await database.texts.update(textId, { finishedCount: Math.max(0, meta.finishedCount - n) })
   }
-}
-
-/** Reverses the most recent session and the counts it added. */
-export async function undoLastFinish(
-  database: ReaderDB = db,
-): Promise<{ status: 'undone'; session: ReadingSession } | { status: 'nothing' }> {
-  return database.transaction(
-    'rw',
-    [database.texts, database.wordStats, database.readingSessions],
-    async () => {
-      const session = await getLastSession(database)
-      if (!session || session.id === undefined) return { status: 'nothing' as const }
-      await undoSessions([session], database)
-      return { status: 'undone' as const, session }
-    },
-  )
 }
 
 /** Reverses every read of a text and the counts they added, leaving it unread. */

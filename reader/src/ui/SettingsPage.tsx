@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { backupReminderDue, buildBackup, checkBackup, markExported, restoreBackup, type Backup } from '../db/backup.ts'
 import { updateSettings } from '../db/db.ts'
+import { buildTextsExport } from '../db/importer.ts'
 import { DisplaySettings } from './DisplaySettings.tsx'
 import { useSettings } from './hooks.ts'
 import { Modal } from './Modal.tsx'
@@ -41,6 +42,14 @@ export default function SettingsPage() {
       await markExported(now)
       setMessage('Backup exported.')
     }
+  }
+
+  async function exportTexts() {
+    const now = Date.now()
+    const bundle = await buildTextsExport(now)
+    const stamp = new Date(now).toISOString().slice(0, 10)
+    const saved = await saveFile(`zh-reader-texts-${stamp}.json`, JSON.stringify(bundle))
+    if (saved) setMessage(`Exported ${bundle.texts.length} ${bundle.texts.length === 1 ? 'text' : 'texts'}.`)
   }
 
   async function onPick(file: File | undefined) {
@@ -117,6 +126,7 @@ export default function SettingsPage() {
         <button className="primary" onClick={() => void exportAll()}>
           Export everything
         </button>
+        <button onClick={() => void exportTexts()}>Export texts</button>
         <button onClick={() => input.current?.click()}>Restore from backup…</button>
         <input
           ref={input}
@@ -129,8 +139,10 @@ export default function SettingsPage() {
         />
       </div>
       <p className="muted">
-        The backup contains your texts, vocab, word counts, sessions and settings. Phone storage can be cleared
-        if the app is unused for a while, so export regularly.
+        Export everything saves your texts, vocab, word counts, reading history (which the Stats charts are
+        built from), quiz scores and settings. Phone storage can be cleared if the app is unused for a while, so
+        export regularly. Export texts saves only the texts, with no reading data, for sharing or moving them;
+        import that file from the Library to add the texts.
       </p>
       <div role="status" aria-live="polite">
         {message}

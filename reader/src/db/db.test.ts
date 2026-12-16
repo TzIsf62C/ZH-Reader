@@ -5,11 +5,11 @@ import { validateTextFile } from '../core/schema.ts'
 import type { TextFile } from '../core/types.ts'
 import { backupReminderDue, buildBackup, checkBackup, restoreBackup } from './backup.ts'
 import { createDb, getSettings, updateSettings, type ReaderDB } from './db.ts'
-import { finishText, getLastSession, markUnread, undoLastFinish } from './finish.ts'
-import { importTexts, storeText } from './importer.ts'
+import { finishText, markUnread } from './finish.ts'
+import { buildTextsExport, importTexts, storeText } from './importer.ts'
 import { latestQuizAttempts, saveQuizAttempt, scoreQuiz } from './quiz.ts'
 import { addVocab, filterAndSortVocab, removeVocab } from './vocab.ts'
-import { computeTotals, wordStatus } from '../core/stats.ts'
+import { computeTotals, rangeTotals, replaySessions, wordSeries, wordStatus } from '../core/stats.ts'
 
 const raw = (name: string) => readFileSync(new URL(`../../../samples/${name}`, import.meta.url), 'utf8')
 const sample = (name: string): TextFile => {
@@ -26,6 +26,46 @@ beforeEach(async () => {
 })
 
 describe('import', () => {
+  it('a texts export carries only texts and imports into another library without touching its data', async () => {
+    const a = sample('sample-simplified.json')
+    const b = sample('sample-traditional.json')
+    await storeText(a, db)
+    await storeText(b, db)
+    await finishText(a.textId, { today: '2026-11-16' }, db)
+    await db.texts.update(a.textId, { position: 40 })
+    await addVocab({ key: '银行', entry: a.words['银行'] }, db)
+
+    const bundle = JSON.parse(JSON.stringify(await buildTextsExport(1_700_000_000_000, db)))
+    expect(Object.keys(bundle).sort()).toEqual(['exportedAt', 'format', 'texts', 'version'])
+    expect(bundle.texts).toHaveLength(2)
+    expect(checkBackup(bundle)).toEqual({ ok: false, error: expect.stringMatching(/texts export/) })
+
+    const other = createDb(`other-${++n}`)
+    await other.open()
+    await storeText(b, other)
+    await finishText(b.textId, { today: '2026-11-10' }, other)
+    const statsBefore = await other.wordStats.toArray()
+    let asked = 0
+    const outcomes = await importTexts(
+      [{ name: 'texts.json', text: JSON.stringify(bundle) }],
+      async () => (asked++, 'skip'),
+      other,
+    )
+    expect(outcomes.map((o) => o.status).sort()).toEqual(['imported', 'skipped'])
+    expect(asked).toBe(1)
+    expect(await other.texts.count()).toBe(2)
+    expect((await other.texts.get(a.textId))?.position).toBe(0)
+    expect((await other.texts.get(a.textId))?.finishedCount).toBe(0)
+    expect(await other.wordStats.toArray()).toEqual(statsBefore)
+    expect(await other.vocab.count()).toBe(0)
+  })
+
+  it('points a full backup dropped on import to Settings', async () => {
+    const backup = JSON.stringify(await buildBackup(1, db))
+    const [o] = await importTexts([{ name: 'b.json', text: backup }], async () => 'skip', db)
+    expect(o).toMatchObject({ status: 'error', message: expect.stringMatching(/Restore it from Settings/) })
+  })
+
   it('adds a valid file and prompts on duplicates', async () => {
     const file = { name: 'a.json', text: raw('sample-simplified.json') }
     const first = await importTexts([file], async () => 'skip', db)
@@ -121,7 +161,7 @@ describe('finish flow', () => {
     expect(wordStatus(stat!.timesRead, settings.learnedThreshold)).toBe('learned')
   })
 
-  it('undo reverses the most recent session, its counts and finishedCount', async () => {
+  it('mark unread restores earlier dates and removes words only that text added', async () => {
     const a = sample('sample-simplified.json')
     const b = sample('sample-traditional.json')
     await storeText(a, db)
@@ -131,16 +171,12 @@ describe('finish flow', () => {
     await finishText(b.textId, { today: '2026-11-18' }, db)
     expect((await db.wordStats.get('银行'))?.lastRead).toBe('2026-11-18')
 
-    const res = await undoLastFinish(db)
-    expect(res.status).toBe('undone')
+    await markUnread(b.textId, db)
     expect(await db.wordStats.toArray()).toEqual(afterA)
     expect((await db.texts.get(b.textId))?.finishedCount).toBe(0)
-    expect((await getLastSession(db))?.textId).toBe(a.textId)
 
-    // a word only in the undone text disappears; undoing everything empties stats
-    await undoLastFinish(db)
+    await markUnread(a.textId, db)
     expect(await db.wordStats.count()).toBe(0)
-    expect((await undoLastFinish(db)).status).toBe('nothing')
   })
 
   it('mark unread reverses every read of one text and leaves other texts alone', async () => {
@@ -158,7 +194,8 @@ describe('finish flow', () => {
     expect((await db.texts.get(a.textId))?.finishedCount).toBe(0)
     expect((await db.texts.get(b.textId))?.finishedCount).toBe(1)
     expect(await db.wordStats.toArray()).toEqual(onlyB)
-    expect((await getLastSession(db))?.textId).toBe(b.textId)
+    const active = (await db.readingSessions.toArray()).filter((x) => !x.undone)
+    expect(active.map((x) => x.textId)).toEqual([b.textId])
 
     // unread already: nothing to undo; the first finish counts without asking again
     expect(await markUnread(a.textId, db)).toEqual({ undone: 0 })
@@ -261,6 +298,9 @@ describe('backup and restore', () => {
       texts: await d.texts.toArray(),
       data: await d.textData.toArray(),
       totals: computeTotals(await d.readingSessions.toArray(), await d.wordStats.toArray(), 7),
+      // The Stats charts are rebuilt from the sessions, so a restore redraws the same history.
+      history: wordSeries(replaySessions(await d.readingSessions.toArray(), 7), '2026-11-20'),
+      rangeTotals: rangeTotals(replaySessions(await d.readingSessions.toArray(), 7), null),
     })
     const restored = await snapshot(clean)
     const original = await snapshot(db)
@@ -374,12 +414,12 @@ describe('quiz attempts', () => {
     expect(await db.quizAttempts.count()).toBe(1)
   })
 
-  it('keeps quiz attempts when a finish is undone', async () => {
+  it('keeps quiz attempts when a text is marked unread', async () => {
     const a = sample('sample-simplified.json')
     await storeText(a, db)
     await finishText(a.textId, { today: '2026-12-15' }, db)
     await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], 1_000, db)
-    expect((await undoLastFinish(db)).status).toBe('undone')
+    expect(await markUnread(a.textId, db)).toEqual({ undone: 1 })
     expect(await db.quizAttempts.count()).toBe(1)
   })
 

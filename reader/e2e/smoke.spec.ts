@@ -123,7 +123,7 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await expect(page.getByRole('button', { name: 'In vocab ✓' })).toBeVisible()
 
   await goToEnd(page)
-  // Nothing to undo yet, and no second way back to the library at the end.
+  // Not read yet, and no second way back to the library at the end.
   await expect(page.getByRole('button', { name: 'Mark unread' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Back to library' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Mark Read' }).click()
@@ -144,6 +144,19 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await expect(page.getByTestId('total-texts')).toHaveText('1')
   await expect(page.getByTestId('total-exposures')).toHaveText('39')
   await expect(page.getByTestId('goal-progress')).toContainText('1 of 3')
+  await expect(page.getByTestId('total-read')).toHaveText('30')
+  await expect(page.getByTestId('goal-met-count')).toContainText('Goal met 0 times')
+  await expect(page.getByRole('button', { name: 'Undo last finish' })).toHaveCount(0)
+  await expect(page.getByTestId('words-chart').getByTestId('chart-reference')).toHaveCount(3)
+  await expect(page.getByTestId('words-chart')).toContainText('Upper Intermediate')
+  await expect(page.getByTestId('texts-chart')).toContainText('HSK 3')
+  await page.getByRole('button', { name: '7 Days' }).click()
+  await expect(page.getByTestId('words-chart').getByTestId('chart-bar')).toHaveCount(14)
+  await expect(page.getByTestId('words-period-totals')).toContainText('New words read: 30')
+  await expect(page.getByTestId('texts-period-totals')).toContainText('New texts read: 1')
+  await page.getByRole('button', { name: '4 Weeks' }).click()
+  await expect(page.getByTestId('texts-chart').getByTestId('chart-bar')).toHaveCount(4)
+  await expect(page.getByTestId('total-texts')).toHaveText('1')
 
   await page.getByRole('link', { name: 'Vocab' }).click()
   await expect(page.getByTestId('vocab-item')).toHaveCount(1)
@@ -395,4 +408,27 @@ test('a quiz left partway is not saved; texts without a quiz have no Take Quiz',
   // The end buttons are pages away (inert), so look for them without the accessibility tree.
   await expect(page.locator('button', { hasText: 'Mark Read' }).first()).toBeAttached()
   await expect(page.locator('button', { hasText: 'Take Quiz' })).toHaveCount(0)
+})
+
+test('export texts saves only texts, and the Library imports the file', async ({ page, browser, browserName }) => {
+  test.skip(browserName === 'webkit', 'iOS saves through the share sheet, not a download')
+  await importFiles(page, 'sample-simplified.json', 'sample-traditional.json')
+  await expect(page.getByTestId('library-item')).toHaveCount(2)
+  await page.getByRole('link', { name: 'Settings' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export texts' }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toMatch(/^zh-reader-texts-.*\.json$/)
+  const path = await file.path()
+  const bundle = JSON.parse(await (await import('node:fs/promises')).readFile(path, 'utf8'))
+  expect(bundle.format).toBe('zh-reader-texts')
+  expect(bundle.texts).toHaveLength(2)
+  expect(bundle).not.toHaveProperty('tables')
+
+  // A fresh install (its own storage) adds the texts from the file.
+  const fresh = await (await browser.newContext()).newPage()
+  await fresh.goto('/')
+  await expect(fresh.getByTestId('library-item')).toHaveCount(0)
+  await fresh.getByTestId('import-input').setInputFiles(path)
+  await expect(fresh.getByTestId('library-item')).toHaveCount(2)
 })

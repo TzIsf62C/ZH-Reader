@@ -97,3 +97,220 @@ export function computeTotals(
     learnedWords,
   }
 }
+
+/** How many weeks met their goal, the current week included once it is met. */
+export function goalMetCount(weeks: WeekResult[]): number {
+  return weeks.filter((w) => w.met).length
+}
+
+/** What the Stats page range switch shows. */
+export type StatsRange = 'all' | '4w' | '7d'
+
+/** An inclusive span of local dates. */
+export interface DateSpan {
+  start: string
+  end: string
+}
+
+/** The last `n` days, oldest first, ending with today. */
+export function lastDays(today: string, n: number): DateSpan[] {
+  return Array.from({ length: n }, (_, i) => {
+    const d = addDays(today, i - n + 1)
+    return { start: d, end: d }
+  })
+}
+
+/** The current week (Monday start, up to today) and the `n - 1` full weeks before it, oldest first. */
+export function lastWeeks(today: string, n: number): DateSpan[] {
+  const thisWeek = weekStart(today)
+  return Array.from({ length: n }, (_, i) => {
+    const start = addDays(thisWeek, (i - n + 1) * 7)
+    return { start, end: i === n - 1 ? today : addDays(start, 6) }
+  })
+}
+
+/**
+ * Reading history rebuilt from the sessions, which keep each finish's date and word counts.
+ * Undone sessions are left out; "learned" uses the threshold given, so changing the
+ * threshold redraws the history.
+ */
+export interface Replay {
+  /** Word key → the date it was first read. */
+  wordFirstRead: Map<string, string>
+  /** Word key → the date its reads reached the learned threshold. */
+  wordLearned: Map<string, string>
+  /** Text id → the date it was first finished. Later re-reads are not new texts. */
+  textFirstFinished: Map<string, string>
+  /** Date → word exposures added by finishes that day. */
+  exposuresByDate: Map<string, number>
+  /** The first reading date, if any. */
+  firstDate: string | null
+}
+
+export function replaySessions(sessions: ReadingSession[], threshold: number): Replay {
+  const active = sessions
+    .filter((s) => !s.undone)
+    .sort((a, b) => a.completedDate.localeCompare(b.completedDate) || (a.id ?? 0) - (b.id ?? 0))
+  const reads = new Map<string, number>()
+  const replay: Replay = {
+    wordFirstRead: new Map(),
+    wordLearned: new Map(),
+    textFirstFinished: new Map(),
+    exposuresByDate: new Map(),
+    firstDate: active[0]?.completedDate ?? null,
+  }
+  for (const s of active) {
+    const date = s.completedDate
+    if (!replay.textFirstFinished.has(s.textId)) replay.textFirstFinished.set(s.textId, date)
+    let exposures = 0
+    for (const [key, count] of Object.entries(s.counts)) {
+      exposures += count
+      const before = reads.get(key) ?? 0
+      const after = before + count
+      if (before === 0 && after > 0) replay.wordFirstRead.set(key, date)
+      if (before < threshold && after >= threshold) replay.wordLearned.set(key, date)
+      reads.set(key, after)
+    }
+    replay.exposuresByDate.set(date, (replay.exposuresByDate.get(date) ?? 0) + exposures)
+  }
+  return replay
+}
+
+function countIn(dates: Iterable<string>, span: DateSpan | null): number {
+  let n = 0
+  for (const d of dates) if (!span || (d >= span.start && d <= span.end)) n++
+  return n
+}
+
+export interface RangeTotals {
+  /** Texts finished for the first time in the range. */
+  texts: number
+  exposures: number
+  /** Words read for the first time in the range. */
+  wordsRead: number
+  /** Words that reached the learned threshold in the range. */
+  wordsLearned: number
+}
+
+/** Totals for a span of dates, or for all time when `span` is null. */
+export function rangeTotals(replay: Replay, span: DateSpan | null): RangeTotals {
+  let exposures = 0
+  for (const [d, n] of replay.exposuresByDate) if (!span || (d >= span.start && d <= span.end)) exposures += n
+  return {
+    texts: countIn(replay.textFirstFinished.values(), span),
+    exposures,
+    wordsRead: countIn(replay.wordFirstRead.values(), span),
+    wordsLearned: countIn(replay.wordLearned.values(), span),
+  }
+}
+
+/** The span a range covers; null means all time. */
+export function rangeSpan(range: StatsRange, today: string): DateSpan | null {
+  if (range === 'all') return null
+  const buckets = range === '4w' ? lastWeeks(today, 4) : lastDays(today, 7)
+  return { start: buckets[0].start, end: today }
+}
+
+export interface WordBucket extends DateSpan {
+  newRead: number
+  newLearned: number
+}
+
+export function wordBuckets(replay: Replay, spans: DateSpan[]): WordBucket[] {
+  return spans.map((span) => ({
+    ...span,
+    newRead: countIn(replay.wordFirstRead.values(), span),
+    newLearned: countIn(replay.wordLearned.values(), span),
+  }))
+}
+
+export interface WordPoint {
+  date: string
+  read: number
+  learned: number
+}
+
+function daysFrom(first: string, today: string): string[] {
+  const days: string[] = []
+  for (let d = first; d <= today; d = addDays(d, 1)) days.push(d)
+  return days
+}
+
+function perDay(dates: Iterable<string>): Map<string, number> {
+  const m = new Map<string, number>()
+  for (const d of dates) m.set(d, (m.get(d) ?? 0) + 1)
+  return m
+}
+
+/** Daily running totals of unique words read and learned, from the first reading to today. */
+export function wordSeries(replay: Replay, today: string): WordPoint[] {
+  if (!replay.firstDate) return []
+  const read = perDay(replay.wordFirstRead.values())
+  const learned = perDay(replay.wordLearned.values())
+  let r = 0
+  let l = 0
+  return daysFrom(replay.firstDate, today).map((date) => {
+    r += read.get(date) ?? 0
+    l += learned.get(date) ?? 0
+    return { date, read: r, learned: l }
+  })
+}
+
+/** Text difficulty bands for the texts chart: HSK 7–9 is one band. */
+export const TEXT_LEVELS = ['1', '2', '3', '4', '5', '6', '7-9', 'unknown'] as const
+export type TextLevel = (typeof TEXT_LEVELS)[number]
+
+const HSK_BANDS: TextLevel[] = ['1', '2', '3', '4', '5', '6', '7-9']
+
+/**
+ * A text's approximate HSK level: its quiz's reader level when it has one, otherwise the
+ * same rule the preprocessor uses (the lowest level at which words of that level or lower
+ * make up 90% of the HSK-levelled words), worked out from the text's HSK coverage.
+ */
+export function textLevel(quizLevel: string | undefined, hskCoverage: Record<string, number> | undefined): TextLevel {
+  const m = quizLevel?.match(/HSK\s*(\d)/i)
+  if (m) {
+    const n = Number(m[1])
+    if (n >= 7) return '7-9'
+    if (n >= 1) return String(n) as TextLevel
+  }
+  if (!hskCoverage) return 'unknown'
+  const total = HSK_BANDS.reduce((sum, l) => sum + (hskCoverage[l] ?? 0), 0)
+  if (total <= 0) return 'unknown'
+  let covered = 0
+  for (const l of HSK_BANDS) {
+    covered += hskCoverage[l] ?? 0
+    if (covered / total >= 0.9 - 1e-9) return l
+  }
+  return '7-9'
+}
+
+export type LevelCounts = Record<TextLevel, number>
+
+const emptyLevels = (): LevelCounts =>
+  Object.fromEntries(TEXT_LEVELS.map((l) => [l, 0])) as LevelCounts
+
+export interface TextPoint {
+  date: string
+  levels: LevelCounts
+}
+
+/** Daily running totals of texts read, split by level, from the first reading to today. */
+export function textSeries(replay: Replay, levelOf: (textId: string) => TextLevel, today: string): TextPoint[] {
+  if (!replay.firstDate) return []
+  const byDate = new Map<string, TextLevel[]>()
+  for (const [id, d] of replay.textFirstFinished) byDate.set(d, [...(byDate.get(d) ?? []), levelOf(id)])
+  const running = emptyLevels()
+  return daysFrom(replay.firstDate, today).map((date) => {
+    for (const l of byDate.get(date) ?? []) running[l]++
+    return { date, levels: { ...running } }
+  })
+}
+
+export interface TextBucket extends DateSpan {
+  count: number
+}
+
+export function textBuckets(replay: Replay, spans: DateSpan[]): TextBucket[] {
+  return spans.map((span) => ({ ...span, count: countIn(replay.textFirstFinished.values(), span) }))
+}
