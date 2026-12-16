@@ -10,11 +10,11 @@ import {
 
 /*
  * Small hand-drawn SVG charts for the Stats page. Marks use the theme's --series-N colors;
- * all text uses the text tokens (--text, --muted). Each chart has a legend, a hover/tap
- * readout and a table view, so no value depends on color or hovering alone.
+ * all text uses the text tokens (--text, --muted). The Stats page puts a colour-keyed totals
+ * table under each chart as its legend; tapping or hovering a chart reads out its values.
  */
 
-const HEIGHT = 220
+const HEIGHT = 190
 const M = { top: 14, right: 14, bottom: 26, left: 46 }
 
 const fmt = (n: number) => n.toLocaleString()
@@ -49,24 +49,6 @@ function niceStep(max: number, target = 4): number {
   return 10 * pow
 }
 
-function Legend({ series, kind }: { series: (Series & { value?: string })[]; kind: 'line' | 'box' }) {
-  return (
-    <div className="chart-legend">
-      {series.map((s) => (
-        <span key={s.name} className="chart-legend-item">
-          <span
-            aria-hidden="true"
-            className={kind === 'line' ? 'chart-key-line' : 'chart-key-box'}
-            style={{ background: s.color }}
-          />
-          {s.name}
-          {s.value !== undefined && <strong>{s.value}</strong>}
-        </span>
-      ))}
-    </div>
-  )
-}
-
 interface Readout {
   x: number
   title: string
@@ -86,32 +68,6 @@ function Tooltip({ readout, width }: { readout: Readout | null; width: number })
         </div>
       ))}
     </div>
-  )
-}
-
-function TableView({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
-  return (
-    <details className="chart-table">
-      <summary>Show table</summary>
-      <table>
-        <thead>
-          <tr>
-            {head.map((h) => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {r.map((c, j) => (
-                <td key={j}>{typeof c === 'number' ? fmt(c) : c}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </details>
   )
 }
 
@@ -219,7 +175,6 @@ export function LineChart({
 
   return (
     <div className="chart" data-testid={testId}>
-      <Legend series={series.map((s, j) => ({ ...s, value: last ? fmt(last.values[j]) : undefined }))} kind="line" />
       <div className="chart-box" ref={ref}>
         <svg width={width} height={HEIGHT} role="img" aria-label={label}>
           <YAxis max={max} step={tickStep} labelEvery={labelEvery} width={width} y={y} />
@@ -272,19 +227,13 @@ export function LineChart({
         </svg>
         <Tooltip readout={readout} width={width} />
       </div>
-      <TableView
-        head={['Date', ...series.map((s) => s.name)]}
-        rows={points
-          .filter((p, i) => i === points.length - 1 || p.values.some((v, j) => v !== points[i + 1]?.values[j]))
-          .map((p) => [p.label, ...p.values])}
-      />
     </div>
   )
 }
 
 /**
  * Running totals split into bands stacked bottom-up in series order. Bands at zero
- * throughout are left out of the legend; colors stay with their band.
+ * throughout are not drawn; colors stay with their band.
  */
 export function StackedAreaChart({
   points,
@@ -338,10 +287,6 @@ export function StackedAreaChart({
 
   return (
     <div className="chart" data-testid={testId}>
-      <Legend
-        series={series.map((s, j) => ({ ...s, value: last ? fmt(last.values[j]) : undefined })).filter((_, j) => used[j])}
-        kind="box"
-      />
       <div className="chart-box" ref={ref}>
         <svg width={width} height={HEIGHT} role="img" aria-label={label}>
           <YAxis max={max} step={step} labelEvery={1} width={width} y={y} />
@@ -381,12 +326,6 @@ export function StackedAreaChart({
         </svg>
         <Tooltip readout={readout} width={width} />
       </div>
-      <TableView
-        head={['Date', ...series.filter((_, j) => used[j]).map((s) => s.name), 'Total']}
-        rows={points
-          .filter((_, i) => i === points.length - 1 || totals[i] !== totals[i + 1])
-          .map((p) => [p.label, ...p.values.filter((_, j) => used[j]), p.values.reduce((a, b) => a + b, 0)])}
-      />
     </div>
   )
 }
@@ -398,40 +337,58 @@ export interface BarGroup {
   values: number[]
 }
 
-/** One group per period with a bar per series side by side, all from one zero baseline. */
-export function GroupedBarChart({
+/**
+ * One group per period, all from one zero baseline. Side by side: a bar per series.
+ * Stacked: one bar per period, segments bottom-up in series order with a 2px surface gap.
+ */
+export function BarChart({
   groups,
   series,
+  stacked = false,
   label,
   testId,
   empty,
 }: {
   groups: BarGroup[]
   series: Series[]
+  stacked?: boolean
   label: string
   testId: string
   empty: ReactNode
 }) {
   const [ref, width] = useWidth()
   const [active, setActive] = useState<number | null>(null)
-  const top = Math.max(0, ...groups.flatMap((g) => g.values))
+  const sum = (g: BarGroup) => g.values.reduce((a, b) => a + b, 0)
+  const top = Math.max(0, ...groups.flatMap((g) => (stacked ? [sum(g)] : g.values)))
   const step = niceStep(top)
   const max = Math.max(step, Math.ceil(top / step) * step)
   const plotH = HEIGHT - M.top - M.bottom
   const plotW = width - M.left - M.right
-  const y = (v: number) => M.top + plotH - (v / max) * plotH
+  const base = M.top + plotH
+  const y = (v: number) => base - (v / max) * plotH
   const slot = plotW / groups.length
   const gap = 2
-  const barW = Math.min(24, (slot * 0.7 - gap * (series.length - 1)) / series.length)
-  const groupW = barW * series.length + gap * (series.length - 1)
+  const bars = stacked ? 1 : series.length
+  const barW = Math.min(24, (slot * 0.7 - gap * (bars - 1)) / bars)
+  const groupW = barW * bars + gap * (bars - 1)
 
-  // Rounded 4px data end, square at the baseline.
-  const bar = (bx: number, v: number) => {
-    const h = M.top + plotH - y(v)
+  // A segment from y0 down to y1; the data end (top of the bar) gets 4px rounded corners.
+  const rect = (bx: number, yTop: number, yBottom: number, rounded: boolean) => {
+    const h = yBottom - yTop
     if (h <= 0) return ''
-    const r = Math.min(4, h, barW / 2)
-    const base = M.top + plotH
-    return `M${bx},${base}V${base - h + r}Q${bx},${base - h} ${bx + r},${base - h}H${bx + barW - r}Q${bx + barW},${base - h} ${bx + barW},${base - h + r}V${base}Z`
+    const r = rounded ? Math.min(4, h, barW / 2) : 0
+    return `M${bx},${yBottom}V${yTop + r}Q${bx},${yTop} ${bx + r},${yTop}H${bx + barW - r}Q${bx + barW},${yTop} ${bx + barW},${yTop + r}V${yBottom}Z`
+  }
+
+  const marks = (g: BarGroup, gx: number) => {
+    if (!stacked) return g.values.map((v, j) => ({ j, d: rect(gx + j * (barW + gap), y(v), base, true) }))
+    const topIndex = g.values.findLastIndex((v) => v > 0)
+    let below = 0
+    return g.values.map((v, j) => {
+      const yBottom = j === g.values.findIndex((u) => u > 0) ? y(below) : y(below) - gap
+      below += v
+      return { j, d: v > 0 ? rect(gx, y(below), yBottom, j === topIndex) : '' }
+    })
   }
 
   const readout: Readout | null =
@@ -439,13 +396,15 @@ export function GroupedBarChart({
       ? null
       : {
           x: M.left + slot * (active + 0.5),
-          title: groups[active].title,
-          rows: series.map((s, j) => ({ name: s.name, color: s.color, value: fmt(groups[active].values[j]) })),
+          title: stacked ? `${groups[active].title} · ${fmt(sum(groups[active]))} total` : groups[active].title,
+          rows: series
+            .map((s, j) => ({ name: s.name, color: s.color, value: fmt(groups[active].values[j]), v: groups[active].values[j] }))
+            .filter((r) => !stacked || r.v > 0)
+            .reverse(),
         }
 
   return (
     <div className="chart" data-testid={testId}>
-      {series.length > 1 && <Legend series={series} kind="box" />}
       <div className="chart-box" ref={ref}>
         <svg width={width} height={HEIGHT} role="img" aria-label={label}>
           <YAxis max={max} step={step} labelEvery={1} width={width} y={y} />
@@ -453,9 +412,9 @@ export function GroupedBarChart({
             const gx = M.left + slot * i + (slot - groupW) / 2
             return (
               <g key={i} className={active === i ? 'chart-group active' : 'chart-group'}>
-                {g.values.map((v, j) => (
-                  <path key={j} d={bar(gx + j * (barW + gap), v)} fill={series[j].color} data-testid="chart-bar" />
-                ))}
+                {marks(g, gx).map((m) =>
+                  m.d ? <path key={m.j} d={m.d} fill={series[m.j].color} data-testid="chart-bar" /> : null,
+                )}
                 <text x={M.left + slot * (i + 0.5)} y={HEIGHT - 8} textAnchor="middle" className="chart-axis">
                   {g.label}
                 </text>
@@ -466,7 +425,11 @@ export function GroupedBarChart({
                   height={plotH + M.bottom}
                   fill="transparent"
                   tabIndex={0}
-                  aria-label={`${g.title}: ${series.map((s, j) => `${fmt(g.values[j])} ${s.name}`).join(', ')}`}
+                  aria-label={`${g.title}: ${series
+                    .map((s, j) => [s.name, g.values[j]] as const)
+                    .filter(([, v]) => !stacked || v > 0)
+                    .map(([n, v]) => `${fmt(v)} ${n}`)
+                    .join(', ') || 'none'}`}
                   onPointerEnter={() => setActive(i)}
                   onPointerDown={() => setActive(i)}
                   onPointerLeave={() => setActive(null)}
@@ -484,7 +447,6 @@ export function GroupedBarChart({
         </svg>
         <Tooltip readout={readout} width={width} />
       </div>
-      <TableView head={['Period', ...series.map((s) => s.name)]} rows={groups.map((g) => [g.title, ...g.values])} />
     </div>
   )
 }

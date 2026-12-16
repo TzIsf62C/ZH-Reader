@@ -182,25 +182,40 @@ function countIn(dates: Iterable<string>, span: DateSpan | null): number {
   return n
 }
 
+/**
+ * Words first read in the span (or ever, when null) that were still New at its end:
+ * read fewer times than the learned threshold.
+ */
+function newWordsIn(replay: Replay, span: DateSpan | null): number {
+  let n = 0
+  for (const [key, first] of replay.wordFirstRead) {
+    if (span && (first < span.start || first > span.end)) continue
+    const learned = replay.wordLearned.get(key)
+    if (!learned || (span && learned > span.end)) n++
+  }
+  return n
+}
+
 export interface RangeTotals {
   /** Texts finished for the first time in the range. */
   texts: number
+  /** Word exposures added in the range (not shown yet; kept for a future achievements view). */
   exposures: number
-  /** Words read for the first time in the range. */
-  wordsRead: number
+  /** Words first read in the range and still New at its end. */
+  newWords: number
   /** Words that reached the learned threshold in the range. */
-  wordsLearned: number
+  learnedWords: number
 }
 
-/** Totals for a span of dates, or for all time when `span` is null. */
+/** Totals for a span of dates, or for all time when `span` is null. With null, New + Learned = every word read. */
 export function rangeTotals(replay: Replay, span: DateSpan | null): RangeTotals {
   let exposures = 0
   for (const [d, n] of replay.exposuresByDate) if (!span || (d >= span.start && d <= span.end)) exposures += n
   return {
     texts: countIn(replay.textFirstFinished.values(), span),
     exposures,
-    wordsRead: countIn(replay.wordFirstRead.values(), span),
-    wordsLearned: countIn(replay.wordLearned.values(), span),
+    newWords: newWordsIn(replay, span),
+    learnedWords: countIn(replay.wordLearned.values(), span),
   }
 }
 
@@ -212,21 +227,21 @@ export function rangeSpan(range: StatsRange, today: string): DateSpan | null {
 }
 
 export interface WordBucket extends DateSpan {
-  newRead: number
-  newLearned: number
+  newWords: number
+  learnedWords: number
 }
 
 export function wordBuckets(replay: Replay, spans: DateSpan[]): WordBucket[] {
-  return spans.map((span) => ({
-    ...span,
-    newRead: countIn(replay.wordFirstRead.values(), span),
-    newLearned: countIn(replay.wordLearned.values(), span),
-  }))
+  return spans.map((span) => {
+    const t = rangeTotals(replay, span)
+    return { ...span, newWords: t.newWords, learnedWords: t.learnedWords }
+  })
 }
 
 export interface WordPoint {
   date: string
-  read: number
+  /** Words read so far that are still New (under the learned threshold). */
+  newWords: number
   learned: number
 }
 
@@ -242,7 +257,7 @@ function perDay(dates: Iterable<string>): Map<string, number> {
   return m
 }
 
-/** Daily running totals of unique words read and learned, from the first reading to today. */
+/** Daily counts of New and Learned words, from the first reading to today. */
 export function wordSeries(replay: Replay, today: string): WordPoint[] {
   if (!replay.firstDate) return []
   const read = perDay(replay.wordFirstRead.values())
@@ -252,7 +267,7 @@ export function wordSeries(replay: Replay, today: string): WordPoint[] {
   return daysFrom(replay.firstDate, today).map((date) => {
     r += read.get(date) ?? 0
     l += learned.get(date) ?? 0
-    return { date, read: r, learned: l }
+    return { date, newWords: r - l, learned: l }
   })
 }
 
@@ -307,10 +322,21 @@ export function textSeries(replay: Replay, levelOf: (textId: string) => TextLeve
   })
 }
 
-export interface TextBucket extends DateSpan {
-  count: number
+/** Texts first finished in the span (or ever, when null), by level. */
+export function textLevelCounts(
+  replay: Replay,
+  levelOf: (textId: string) => TextLevel,
+  span: DateSpan | null,
+): LevelCounts {
+  const counts = emptyLevels()
+  for (const [id, d] of replay.textFirstFinished) if (!span || (d >= span.start && d <= span.end)) counts[levelOf(id)]++
+  return counts
 }
 
-export function textBuckets(replay: Replay, spans: DateSpan[]): TextBucket[] {
-  return spans.map((span) => ({ ...span, count: countIn(replay.textFirstFinished.values(), span) }))
+export interface TextBucket extends DateSpan {
+  levels: LevelCounts
+}
+
+export function textBuckets(replay: Replay, levelOf: (textId: string) => TextLevel, spans: DateSpan[]): TextBucket[] {
+  return spans.map((span) => ({ ...span, levels: textLevelCounts(replay, levelOf, span) }))
 }

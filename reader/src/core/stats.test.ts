@@ -11,6 +11,7 @@ import {
   replaySessions,
   textBuckets,
   textLevel,
+  textLevelCounts,
   textSeries,
   wordBuckets,
   wordSeries,
@@ -20,6 +21,7 @@ import {
   wordStatus,
   readingDates,
 } from './stats.ts'
+import type { TextLevel } from './stats.ts'
 import type { GoalEntry, ReadingSession, WordStat } from './types.ts'
 
 const session = (date: string, undone = false, id = 1): ReadingSession => ({
@@ -170,13 +172,15 @@ describe('replay', () => {
   })
 
   it('totals a range and all time', () => {
-    expect(rangeTotals(replay, null)).toEqual({ texts: 2, exposures: 15, wordsRead: 3, wordsLearned: 3 })
+    expect(rangeTotals(replay, null)).toEqual({ texts: 2, exposures: 15, newWords: 0, learnedWords: 3 })
     expect(rangeTotals(replay, { start: '2026-12-02', end: '2026-12-16' })).toEqual({
       texts: 1,
       exposures: 11,
-      wordsRead: 1,
-      wordsLearned: 3,
+      newWords: 0,
+      learnedWords: 3,
     })
+    // x and y were first read on Dec 1 and were still New at the end of that day.
+    expect(rangeTotals(replay, { start: '2026-12-01', end: '2026-12-01' })).toMatchObject({ newWords: 2, learnedWords: 0 })
   })
 
   it('a lower threshold redraws learning history', () => {
@@ -185,18 +189,22 @@ describe('replay', () => {
 
   it('builds daily running series and buckets', () => {
     const series = wordSeries(replay, '2026-12-04')
-    expect(series.map((p) => [p.date, p.read, p.learned])).toEqual([
+    expect(series.map((p) => [p.date, p.newWords, p.learned])).toEqual([
       ['2026-12-01', 2, 0],
       ['2026-12-02', 2, 0],
-      ['2026-12-03', 3, 3],
-      ['2026-12-04', 3, 3],
+      ['2026-12-03', 0, 3],
+      ['2026-12-04', 0, 3],
     ])
     const days = lastDays('2026-12-04', 7)
-    expect(wordBuckets(replay, days).map((b) => [b.newRead, b.newLearned])).toEqual([
-      [0, 0], [0, 0], [0, 0], [2, 0], [0, 0], [1, 3], [0, 0],
+    expect(wordBuckets(replay, days).map((b) => [b.newWords, b.learnedWords])).toEqual([
+      [0, 0], [0, 0], [0, 0], [2, 0], [0, 0], [0, 3], [0, 0],
     ])
-    expect(textBuckets(replay, days).map((b) => b.count)).toEqual([0, 0, 0, 1, 0, 1, 0])
-    const texts = textSeries(replay, (id) => (id === 'a' ? '2' : 'unknown'), '2026-12-03')
+    const levelOf = (id: string): TextLevel => (id === 'a' ? '2' : 'unknown')
+    expect(textBuckets(replay, levelOf, days).map((b) => [b.levels['2'], b.levels.unknown])).toEqual([
+      [0, 0], [0, 0], [0, 0], [1, 0], [0, 0], [0, 1], [0, 0],
+    ])
+    expect(textLevelCounts(replay, levelOf, null)).toMatchObject({ '2': 1, unknown: 1, '3': 0 })
+    const texts = textSeries(replay, levelOf, '2026-12-03')
     expect(texts.at(-1)!.levels['2']).toBe(1)
     expect(texts.at(-1)!.levels.unknown).toBe(1)
     expect(texts[0].levels.unknown).toBe(0)
