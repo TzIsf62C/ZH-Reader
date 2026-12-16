@@ -19,6 +19,10 @@ export interface ThemeColors {
   series: string[]
   /** Chart color for data with no category, e.g. texts of unknown level. */
   seriesNeutral: string
+  /** Library read-status circles: grey ring for unread; green disc with a grey check for read. */
+  statusUnread: string
+  statusRead: string
+  statusCheck: string
 }
 
 const SERIES_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2']
@@ -41,6 +45,9 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     tone4: '#8c46d0',
     series: SERIES_LIGHT,
     seriesNeutral: '#a3a3a3',
+    statusUnread: '#9a9a9a',
+    statusRead: '#2f9e52',
+    statusCheck: '#e6e6e6',
   },
   dark: {
     bg: '#000000',
@@ -58,6 +65,9 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     tone4: '#9f64d8',
     series: SERIES_DARK,
     seriesNeutral: '#6b6b6b',
+    statusUnread: '#6b6b6b',
+    statusRead: '#2a8f4a',
+    statusCheck: '#d6d6d6',
   },
   sepia: {
     bg: '#f4ecd8',
@@ -75,6 +85,9 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     tone4: '#8337cd',
     series: SERIES_LIGHT,
     seriesNeutral: '#a3967c',
+    statusUnread: '#a3967c',
+    statusRead: '#3f8f4e',
+    statusCheck: '#e8e3d6',
   },
 }
 
@@ -117,5 +130,8 @@ export function themeCssVars(theme: ThemeName): Record<string, string> {
     '--tone4': c.tone4,
     ...Object.fromEntries(c.series.map((color, i) => [`--series-${i + 1}`, color])),
     '--series-neutral': c.seriesNeutral,
+    '--status-unread': c.statusUnread,
+    '--status-read': c.statusRead,
+    '--status-check': c.statusCheck,
   }
 }

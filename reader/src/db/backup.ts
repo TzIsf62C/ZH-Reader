@@ -1,4 +1,6 @@
 import { sanitizeProvenance, validateTextFile } from '../core/schema.ts'
+import { TEXT_LEVELS, textLevel } from '../core/stats.ts'
+import type { TextData, TextMeta } from '../core/types.ts'
 import { db, defaultSettings, type ReaderDB } from './db.ts'
 import { quizAttemptOk } from './quiz.ts'
 
@@ -83,6 +85,16 @@ export function checkBackup(raw: unknown): BackupCheck {
   return { ok: true, backup: b as Backup }
 }
 
+/** Backups made before tags and levels were stored get them filled in on restore. */
+function withLevelsAndTags(texts: TextMeta[], textData: TextData[]): TextMeta[] {
+  const quizLevels = new Map(textData.map((row) => [row.textId, row.data.quiz?.level]))
+  return texts.map((m) => ({
+    ...m,
+    tags: Array.isArray(m.tags) ? m.tags.filter((x) => typeof x === 'string') : [],
+    level: TEXT_LEVELS.includes(m.level) ? m.level : textLevel(quizLevels.get(m.textId), m.hskCoverage),
+  }))
+}
+
 /** Replaces every table with the backup contents in a single transaction. */
 export async function restoreBackup(backup: Backup, database: ReaderDB = db): Promise<void> {
   const t = backup.tables
@@ -107,7 +119,7 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
         database.quizAttempts.clear(),
         database.settings.clear(),
       ])
-      await database.texts.bulkPut(t.texts as never[])
+      await database.texts.bulkPut(withLevelsAndTags(t.texts as TextMeta[], t.textData as TextData[]))
       await database.textData.bulkPut(t.textData as never[])
       await database.wordStats.bulkPut(t.wordStats as never[])
       await database.vocab.bulkPut(t.vocab as never[])

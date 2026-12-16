@@ -1,4 +1,5 @@
 import { validateTextFile } from '../core/schema.ts'
+import { textLevel } from '../core/stats.ts'
 import { textLength, flatten } from '../core/tokens.ts'
 import type { TextFile, TextMeta } from '../core/types.ts'
 import { db, type ReaderDB } from './db.ts'
@@ -26,6 +27,8 @@ export function buildMeta(data: TextFile, previous?: TextMeta): TextMeta {
     position: previous?.position ?? 0,
     tokenCount: flatten(data).tokens.length,
     finishedCount: previous?.finishedCount ?? 0,
+    level: textLevel(data.quiz?.level, data.stats?.hskCoverage),
+    tags: previous?.tags ?? [],
   }
 }
 

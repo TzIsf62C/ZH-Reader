@@ -1,3 +1,5 @@
+import type { TextLevel } from './stats.ts'
+
 export const SUPPORTED_SCHEMA_VERSION = 1
 
 export type ScriptKind = 'simp' | 'trad' | 'mixed'
@@ -132,6 +134,10 @@ export interface TextMeta {
   position: number
   tokenCount: number
   finishedCount: number
+  /** Estimated HSK level: the quiz's reader level, or worked out from hskCoverage. */
+  level: TextLevel
+  /** User category tags, e.g. Articles or a book's title. */
+  tags: string[]
 }
 
 export interface TextData {

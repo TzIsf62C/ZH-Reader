@@ -6,10 +6,11 @@ import type { TextFile } from '../core/types.ts'
 import { backupReminderDue, buildBackup, checkBackup, restoreBackup } from './backup.ts'
 import { createDb, getSettings, updateSettings, type ReaderDB } from './db.ts'
 import { finishText, markUnread } from './finish.ts'
-import { buildTextsExport, importTexts, storeText } from './importer.ts'
+import { buildMeta, buildTextsExport, importTexts, storeText } from './importer.ts'
 import { latestQuizAttempts, saveQuizAttempt, scoreQuiz } from './quiz.ts'
+import { allTags, applyTagChanges, canonicalTag, normalizeTag } from './tags.ts'
 import { addVocab, filterAndSortVocab, removeVocab } from './vocab.ts'
-import { computeTotals, rangeTotals, replaySessions, wordSeries, wordStatus } from '../core/stats.ts'
+import { computeTotals, rangeTotals, replaySessions, textLevel, wordSeries, wordStatus } from '../core/stats.ts'
 
 const raw = (name: string) => readFileSync(new URL(`../../../samples/${name}`, import.meta.url), 'utf8')
 const sample = (name: string): TextFile => {
@@ -102,10 +103,31 @@ describe('import', () => {
     await storeText(data, db)
     await db.texts.update(data.textId, { position: 12 })
     await finishText(data.textId, { today: '2026-11-16' }, db)
+    await applyTagChanges([data.textId], ['Articles'], [], db)
     await storeText(data, db)
     const meta = await db.texts.get(data.textId)
     expect(meta?.position).toBe(12)
     expect(meta?.finishedCount).toBe(1)
+    expect(meta?.tags).toEqual(['Articles'])
+    expect(meta?.level).toBe('3')
+  })
+})
+
+describe('tags', () => {
+  it('adds and removes tags on several texts, keeping their other tags', async () => {
+    const a = sample('sample-simplified.json')
+    const b = sample('sample-traditional.json')
+    await storeText(a, db)
+    await storeText(b, db)
+    expect((await db.texts.get(a.textId))?.tags).toEqual([])
+    await applyTagChanges([a.textId], ['Book', 'Articles'], [], db)
+    await applyTagChanges([a.textId, b.textId], ['  game   guides ', 'articles'], ['book'], db)
+    expect((await db.texts.get(a.textId))?.tags).toEqual(['Articles', 'game guides'])
+    expect((await db.texts.get(b.textId))?.tags).toEqual(['game guides', 'articles'])
+    expect(allTags((await db.texts.toArray()))).toEqual(['Articles', 'game guides'])
+    expect(canonicalTag(' ARTICLES ', ['Articles', 'Book'])).toBe('Articles')
+    expect(canonicalTag('New', ['Articles'])).toBe('New')
+    expect(normalizeTag('  a   b ')).toBe('a b')
   })
 })
 
@@ -371,6 +393,31 @@ describe('backup and restore', () => {
     expect(checkBackup({ ...json, tables: { ...json.tables, quizAttempts: {} } }).ok).toBe(false)
   })
 
+  it('restores a backup made before tags and levels, and keeps tags from newer backups', async () => {
+    const data = sample('sample-simplified.json')
+    await storeText(data, db)
+    await applyTagChanges([data.textId], ['Articles'], [], db)
+    const json = JSON.parse(JSON.stringify(await buildBackup(1_700_000_000_000, db)))
+
+    const target = createDb(`clean-${++n}`)
+    await target.open()
+    const fresh = checkBackup(structuredClone(json))
+    if (!fresh.ok) throw new Error(fresh.error)
+    await restoreBackup(fresh.backup, target)
+    expect((await target.texts.get(data.textId))?.tags).toEqual(['Articles'])
+
+    for (const t of json.tables.texts) {
+      delete t.tags
+      delete t.level
+    }
+    const old = checkBackup(json)
+    if (!old.ok) throw new Error(old.error)
+    await restoreBackup(old.backup, target)
+    const meta = await target.texts.get(data.textId)
+    expect(meta?.tags).toEqual([])
+    expect(meta?.level).toBe('3')
+  })
+
   it('rejects files that are not backups', () => {
     expect(checkBackup({ foo: 1 }).ok).toBe(false)
     expect(checkBackup({ format: 'zh-reader-backup', backupVersion: 1, tables: {} }).ok).toBe(false)
@@ -440,9 +487,40 @@ describe('quiz attempts', () => {
 
     const upgraded = createDb(name)
     await upgraded.open()
-    expect(upgraded.verno).toBe(2)
+    expect(upgraded.verno).toBe(3)
     expect((await upgraded.textData.get(a.textId))?.data.title).toBe(a.title)
     await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], 1_000, upgraded)
     expect(await upgraded.quizAttempts.where('textId').equals(a.textId).count()).toBe(1)
+  })
+
+  it('upgrades a version-2 database by filling in each text\'s level and tags', async () => {
+    const name = `upgrade-${++n}`
+    const v2 = new Dexie(name)
+    v2.version(1).stores({
+      texts: 'textId, importedAt',
+      textData: 'textId',
+      wordStats: 'key, timesRead',
+      vocab: 'key, savedAt',
+      readingSessions: '++id, textId, completedDate',
+      settings: 'id',
+    })
+    v2.version(2).stores({ quizAttempts: '++id, textId, takenAt' })
+    const a = sample('sample-simplified.json')
+    const long = sample('sample-long.json')
+    for (const d of [a, long]) {
+      const { level: _level, tags: _tags, ...old } = buildMeta(d)
+      await v2.table('texts').put({ ...old, finishedCount: 2 })
+      await v2.table('textData').put({ textId: d.textId, data: d })
+    }
+    v2.close()
+
+    const upgraded = createDb(name)
+    await upgraded.open()
+    const meta = await upgraded.texts.get(a.textId)
+    expect(meta?.tags).toEqual([])
+    expect(meta?.level).toBe('3')
+    expect(meta?.finishedCount).toBe(2)
+    const longMeta = await upgraded.texts.get(long.textId)
+    expect(longMeta?.level).toBe(textLevel(long.quiz?.level, long.stats?.hskCoverage))
   })
 })

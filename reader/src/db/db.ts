@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
+import { textLevel } from '../core/stats.ts'
 import type {
   QuizAttempt,
   ReadingSession,
@@ -33,6 +34,22 @@ export function createDb(name = 'zh-reader'): ReaderDB {
   db.version(2).stores({
     quizAttempts: '++id, textId, takenAt',
   })
+  // Version 3 stores each text's estimated HSK level and user tags on its metadata.
+  db.version(3)
+    .stores({})
+    .upgrade(async (tx) => {
+      const quizLevels = new Map<string, string | undefined>()
+      await tx
+        .table('textData')
+        .each((row: TextData) => quizLevels.set(row.textId, row.data.quiz?.level))
+      await tx
+        .table('texts')
+        .toCollection()
+        .modify((meta: TextMeta) => {
+          meta.tags ??= []
+          meta.level ??= textLevel(quizLevels.get(meta.textId), meta.hskCoverage)
+        })
+    })
   return db
 }
 

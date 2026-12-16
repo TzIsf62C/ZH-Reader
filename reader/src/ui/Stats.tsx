@@ -13,7 +13,6 @@ import {
   replaySessions,
   setGoalFromWeek,
   textBuckets,
-  textLevel,
   textLevelCounts,
   textSeries,
   weeklyHistory,
@@ -55,15 +54,10 @@ const WORD_SERIES: Series[] = [
 
 type ProgressTab = 'texts' | 'words'
 
-/** Text id → approximate HSK level, from the quiz level or the text's HSK coverage. */
+/** Text id → approximate HSK level, as stored on each text's metadata. */
 async function loadTextLevels(): Promise<Map<string, TextLevel>> {
-  const levels = new Map<string, TextLevel>()
   const metas = await db.texts.toArray()
-  const coverage = new Map(metas.map((m) => [m.textId, m.hskCoverage]))
-  await db.textData.each((row) => {
-    levels.set(row.textId, textLevel(row.data.quiz?.level, coverage.get(row.textId) ?? row.data.stats?.hskCoverage))
-  })
-  return levels
+  return new Map(metas.map((m) => [m.textId, m.level]))
 }
 
 function bucketLabels(range: StatsRange, spans: DateSpan[]): Pick<BarGroup, 'label' | 'title'>[] {

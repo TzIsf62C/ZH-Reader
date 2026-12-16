@@ -24,6 +24,11 @@ async function swipeLeft(page: Page) {
   await page.mouse.up()
 }
 
+/** Switches the Library's read-status filter (it starts on Unread). */
+async function showTexts(page: Page, status: 'Unread' | 'Read' | 'All') {
+  await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: status, exact: true }).click()
+}
+
 async function openText(page: Page, title: RegExp) {
   await page.getByTestId('library-item').filter({ hasText: title }).getByRole('link').click()
   await expect(page.getByTestId('page-count')).toContainText(/of|End/)
@@ -129,7 +134,10 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await page.getByRole('button', { name: 'Mark Read' }).click()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByTestId('library-notice')).toContainText('Counted 39 words in “去银行')
-  await expect(page.getByTestId('library-item')).toContainText('Read ×1')
+  // The default Unread view no longer lists it; the Read view does, with a read mark.
+  await expect(page.getByTestId('library-item')).toHaveCount(0)
+  await showTexts(page, 'Read')
+  await expect(page.getByTestId('library-item').getByRole('img', { name: 'Read', exact: true })).toBeVisible()
 
   await openText(page, /去银行/)
   await goToEnd(page)
@@ -184,9 +192,61 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await expect(page.getByRole('status').filter({ hasText: 'Marked unread.' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Mark unread' })).toHaveCount(0)
   await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
-  await expect(page.getByTestId('library-item')).toContainText('Read ×0')
+  await expect(page.getByTestId('library-item')).toHaveCount(0)
+  await showTexts(page, 'Unread')
+  await expect(page.getByTestId('library-item').getByRole('img', { name: 'Unread' })).toBeVisible()
   await page.getByRole('link', { name: 'Stats' }).click()
   await expect(page.getByTestId('total-texts')).toHaveText('0')
+})
+
+test('library: estimated level, title sort, tags from the card menu and in bulk', async ({ page }) => {
+  await importFiles(page, 'sample-long.json', 'sample-simplified.json', 'sample-traditional.json')
+  const items = page.getByTestId('library-item')
+  await expect(items).toHaveCount(3)
+  await expect(items.filter({ hasText: /去银行/ }).first().getByTestId('text-level')).toHaveText('HSK 3')
+  await expect(items.getByRole('img', { name: 'Unread' })).toHaveCount(3)
+
+  // Sorted by title, and the sort reverses.
+  const titles = async () => (await items.locator('.card-title').allTextContents()).map((t) => t.trim())
+  const ascending = await titles()
+  await page.getByTestId('sort-toggle').click()
+  expect(await titles()).toEqual([...ascending].reverse())
+  await page.getByTestId('sort-toggle').click()
+
+  // Tag one text from its menu.
+  const long = items.filter({ hasText: /长文本/ })
+  await long.getByRole('button', { name: /^More for/ }).click()
+  await page.getByRole('menuitem', { name: 'Edit tags…' }).click()
+  await page.getByLabel('New tag').fill('Articles')
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await expect(long.locator('.tag-label')).toHaveText(['Articles'])
+
+  // Filter by its chip.
+  const chips = page.getByRole('group', { name: 'Filter by tag' })
+  await chips.getByRole('button', { name: 'Articles' }).click()
+  await expect(items).toHaveCount(1)
+  await chips.getByRole('button', { name: 'All' }).click()
+  await expect(items).toHaveCount(3)
+
+  // Bulk: tag the other two at once.
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await items.filter({ hasNotText: /长文本/ }).getByRole('checkbox').first().check()
+  await items.filter({ hasNotText: /长文本/ }).getByRole('checkbox').last().check()
+  await expect(page.getByText('2 selected')).toBeVisible()
+  await page.getByRole('button', { name: 'Tags…' }).click()
+  await page.getByLabel('New tag').fill('Bank story')
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await chips.getByRole('button', { name: 'Bank story' }).click()
+  await expect(items).toHaveCount(2)
+
+  // The view survives a trip into a text and back.
+  await openText(page, /去银行/)
+  await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
+  await expect(items).toHaveCount(2)
+  await expect(chips.getByRole('button', { name: 'Bank story' })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('pinyin is colored by tone', async ({ page }) => {
@@ -218,7 +278,7 @@ test('the end buttons go under the last line when they fit', async ({ page }) =>
   // Arriving there counts as fully read.
   await page.waitForTimeout(500)
   await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
-  await expect(page.getByTestId('library-item')).toContainText('100% read')
+  await expect(page.getByTestId('library-item').getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
   // ...and reopening returns to that page.
   await openText(page, /去银行/)
   await expect(inlineEnd(page)).toHaveCount(1)
@@ -328,7 +388,7 @@ test('reading position is saved and restored per text', async ({ page }) => {
   await expect.poll(async () => (await pageCount(page)).page).toBe(3)
   await page.waitForTimeout(500) // position save is debounced
   await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
-  await expect(page.getByTestId('library-item')).toContainText(/% read/)
+  await expect(page.getByTestId('library-item').getByRole('progressbar')).toHaveAttribute('aria-valuenow', /^[1-9]/)
   await openText(page, /长文本/)
   expect((await pageCount(page)).page).toBe(3)
 })
@@ -381,9 +441,11 @@ test('take quiz: finishes the text, one question at a time, score in the library
   await expect(page.getByTestId('quiz-score')).toHaveText('You got 2 of 3 right.')
   await page.getByRole('button', { name: 'Return to library' }).click()
 
+  // Taking the quiz finished the text, so it moves to the Read view.
+  await showTexts(page, 'Read')
   const item = page.getByTestId('library-item')
   await expect(item.getByTestId('quiz-score')).toHaveText('Quiz 2/3')
-  await expect(item).toContainText('Read ×1')
+  await expect(item.getByRole('img', { name: 'Read', exact: true })).toBeVisible()
 
   // A retake on a finished text asks whether to count it again; Don't count still starts the quiz.
   await openText(page, /在銀行/)
@@ -398,7 +460,7 @@ test('take quiz: finishes the text, one question at a time, score in the library
   await expect(page.getByTestId('quiz-score')).toHaveText('You got 3 of 3 right.')
   await page.getByRole('button', { name: 'Return to library' }).click()
   await expect(item.getByTestId('quiz-score')).toHaveText('Quiz 3/3')
-  await expect(item).toContainText('Read ×1')
+  await expect(item.getByRole('img', { name: 'Read', exact: true })).toBeVisible()
 })
 
 test('a quiz left partway is not saved; texts without a quiz have no Take Quiz', async ({ page }) => {
@@ -408,8 +470,9 @@ test('a quiz left partway is not saved; texts without a quiz have no Take Quiz',
   await page.getByRole('button', { name: 'Take Quiz' }).click()
   await page.getByRole('button', { name: /^B\./ }).click()
   await page.getByRole('button', { name: 'Quit quiz' }).click()
+  await showTexts(page, 'All')
   const simplified = page.getByTestId('library-item').filter({ hasText: /去银行/ })
-  await expect(simplified).toContainText('Read ×1')
+  await expect(simplified.getByRole('img', { name: 'Read', exact: true })).toBeVisible()
   await expect(simplified.getByTestId('quiz-score')).toHaveCount(0)
 
   await page.goto('/#/quiz/not-a-text')
