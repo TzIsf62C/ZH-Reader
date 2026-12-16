@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
+  breakableGroups,
   firstTokenOnPage,
   groupTokens,
   linesPerPage,
@@ -13,7 +14,7 @@ import { flatten } from '../core/tokens.ts'
 import type { TextFile, Token } from '../core/types.ts'
 import { db } from '../db/db.ts'
 import { DisplaySettings } from './DisplaySettings.tsx'
-import { EndCard } from './EndCard.tsx'
+import { EndActions, EndCard } from './EndCard.tsx'
 import { useSettings } from './hooks.ts'
 import { InfoPanel } from './InfoPanel.tsx'
 import { Modal } from './Modal.tsx'
@@ -22,12 +23,15 @@ const PAD_X = 20
 const PAD_Y = 12
 const HOLD_MS = 420
 const MOVE_SLOP = 10
+/** Space between the last line of text and the end buttons when they share a page. */
+const END_GAP = 16
 
 interface SentenceSpec {
   index: number
   first: number
   tokens: Token[]
   groups: number[][]
+  breakable: boolean[]
 }
 
 const SentenceView = memo(function SentenceView({
@@ -42,7 +46,7 @@ const SentenceView = memo(function SentenceView({
   return (
     <span className={selected ? 'sent sel' : 'sent'} data-sentence={spec.index}>
       {spec.groups.map((g, gi) => (
-        <span className="grp" key={gi}>
+        <span className={spec.breakable[gi] ? 'grp brk' : 'grp'} key={gi}>
           {g.map((li) => {
             const tok = spec.tokens[li]
             const ti = spec.first + li
@@ -64,14 +68,22 @@ const SentenceView = memo(function SentenceView({
 
 export default function Reader() {
   const { textId = '' } = useParams()
-  const [boot, setBoot] = useState<{ textId: string; data: TextFile; position: number } | 'missing' | null>(null)
+  const [boot, setBoot] = useState<
+    { textId: string; data: TextFile; position: number; reads: number } | 'missing' | null
+  >(null)
   const navigate = useNavigate()
 
   useEffect(() => {
     let alive = true
     void (async () => {
       const [meta, stored] = await Promise.all([db.texts.get(textId), db.textData.get(textId)])
-      if (alive) setBoot(meta && stored ? { textId, data: stored.data, position: meta.position } : 'missing')
+      if (alive) {
+        setBoot(
+          meta && stored
+            ? { textId, data: stored.data, position: meta.position, reads: meta.finishedCount }
+            : 'missing',
+        )
+      }
     })()
     return () => {
       alive = false
@@ -87,15 +99,36 @@ export default function Reader() {
     )
   }
   if (!boot || boot.textId !== textId) return null
-  return <ReaderView key={textId} textId={textId} data={boot.data} initialPosition={boot.position} />
+  return (
+    <ReaderView
+      key={textId}
+      textId={textId}
+      data={boot.data}
+      initialPosition={boot.position}
+      initialReads={boot.reads}
+    />
+  )
 }
 
 interface Layout {
   pages: number
   tokenPage: number[]
+  /** Bottom of the last line of text, from the top of the columns. */
+  lastBottom: number
 }
 
-function ReaderView({ textId, data, initialPosition }: { textId: string; data: TextFile; initialPosition: number }) {
+function ReaderView({
+  textId,
+  data,
+  initialPosition,
+  initialReads,
+}: {
+  textId: string
+  data: TextFile
+  initialPosition: number
+  /** Read count when the text opened, so the end buttons are right before the live count loads. */
+  initialReads: number
+}) {
   const settings = useSettings()
   const navigate = useNavigate()
   const flat = useMemo(() => flatten(data), [data])
@@ -106,7 +139,14 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
       p.sentences
         .filter((s) => s.tokens.length > 0)
         .map<SentenceSpec>((s) => {
-          const spec = { index: si++, first, tokens: s.tokens, groups: groupTokens(s.tokens) }
+          const groups = groupTokens(s.tokens)
+          const spec = {
+            index: si++,
+            first,
+            tokens: s.tokens,
+            groups,
+            breakable: breakableGroups(s.tokens, groups),
+          }
           first += s.tokens.length
           return spec
         }),
@@ -115,6 +155,8 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
 
   const areaRef = useRef<HTMLDivElement>(null)
   const colsRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const [actionsH, setActionsH] = useState(0)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const [layout, setLayout] = useState<Layout | null>(null)
   const [page, setPage] = useState(0)
@@ -140,6 +182,11 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
     step: size.w,
     ph: linesPerPage(size.h - 2 * PAD_Y, lineHeight) * lineHeight,
   }
+  // The end buttons go under the last line when they fit; otherwise on a page of their own.
+  const fitsUnder = (l: Layout, h: number) => !!metrics && h > 0 && l.lastBottom + END_GAP + h <= metrics.ph
+  const fits = layout !== null && fitsUnder(layout, actionsH)
+  const lastPage = layout ? (fits ? layout.pages - 1 : layout.pages) : 0
+  const cur = Math.min(page, lastPage)
 
   useLayoutEffect(() => {
     const el = areaRef.current
@@ -156,6 +203,18 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
     return () => ro.disconnect()
   }, [])
 
+  // The buttons mount with the first size; measure them then and whenever they reflow.
+  const hasSize = size !== null
+  useLayoutEffect(() => {
+    const el = actionsRef.current
+    if (!el) return
+    const update = () => setActionsH(el.offsetHeight)
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hasSize])
+
   useEffect(() => {
     void document.fonts?.ready.then(() => setFontsNonce((n) => n + 1))
   }, [])
@@ -165,21 +224,29 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
   useLayoutEffect(() => {
     const cols = colsRef.current
     if (!cols || !metrics) return
-    const base = cols.getBoundingClientRect().left
-    const lefts = Array.from(cols.querySelectorAll<HTMLElement>('[data-ti]'), (el) => {
+    const box = cols.getBoundingClientRect()
+    const tokenEls = cols.querySelectorAll<HTMLElement>('[data-ti]')
+    const lefts = Array.from(tokenEls, (el) => {
       const r = el.getClientRects()[0]
-      return (r ? r.left : base) - base
+      return (r ? r.left : box.left) - box.left
     })
+    const lastRects = tokenEls[tokenEls.length - 1]?.getClientRects()
+    const lastBottom = lastRects?.length ? lastRects[lastRects.length - 1].bottom - box.top : 0
     const tokenPage = tokenPagesFromLefts(lefts, metrics.step, Infinity)
     const pages = (tokenPage.at(-1) ?? 0) + 1
+    const next = { pages, tokenPage, lastBottom }
+    // At the end: the end page, or the last page of text when the buttons fit under it.
     const atEnd = anchor.current >= flat.tokens.length
-    const p = atEnd ? pages : pageOfToken(tokenPage, anchor.current)
+    const h = actionsRef.current?.offsetHeight ?? 0
+    const endOnText = fitsUnder(next, h)
+    const p = atEnd ? (endOnText ? pages - 1 : pages) : pageOfToken(tokenPage, anchor.current)
     setAnim(false)
-    setLayout({ pages, tokenPage })
+    setActionsH(h)
+    setLayout(next)
     setPage(p)
     if (firstLayout.current) {
       firstLayout.current = false
-      setSelected(atEnd ? -1 : sentenceOnPageTurn(flat.tokenSentence, tokenPage, p))
+      setSelected(atEnd && !endOnText ? -1 : sentenceOnPageTurn(flat.tokenSentence, tokenPage, p))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size?.w, size?.h, settings.fontSize, settings.lineSpacing, settings.fontChoice, flat, fontsNonce])
@@ -204,23 +271,45 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
 
   const goTo = (target: number) => {
     if (!layout) return
-    const np = Math.min(Math.max(target, 0), layout.pages)
-    if (np === page) return
-    const onEnd = np >= layout.pages
+    const np = Math.min(Math.max(target, 0), lastPage)
+    if (np === cur) return
+    const onEndCard = np >= layout.pages
     setAnim(true)
     setPage(np)
     setHeld(null)
     setShowTr(false)
-    setSelected(onEnd ? -1 : sentenceOnPageTurn(flat.tokenSentence, layout.tokenPage, np))
-    anchor.current = onEnd ? flat.tokens.length : firstTokenOnPage(layout.tokenPage, np)
+    setSelected(onEndCard ? -1 : sentenceOnPageTurn(flat.tokenSentence, layout.tokenPage, np))
+    // Reaching the end (either kind) saves the position as fully read.
+    anchor.current = np >= lastPage ? flat.tokens.length : firstTokenOnPage(layout.tokenPage, np)
     scheduleSave(anchor.current)
   }
+
+  // At the end, follow the end if it moves: the buttons can stop (or start) fitting under the
+  // last line after the first layout, e.g. when Mark unread appears once the read count loads.
+  useLayoutEffect(() => {
+    if (!layout || anchor.current < flat.tokens.length) return
+    setAnim(false)
+    setPage(lastPage)
+    setSelected(fits ? sentenceOnPageTurn(flat.tokenSentence, layout.tokenPage, lastPage) : -1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fits])
+
+  // Being on the last page of text with the end buttons under it counts as reaching the end,
+  // even with no page turn (a one-page text, or the buttons fitting after a re-layout).
+  const endOnTextPage = fits && cur === lastPage
+  useEffect(() => {
+    if (endOnTextPage && anchor.current < flat.tokens.length) {
+      anchor.current = flat.tokens.length
+      scheduleSave(anchor.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endOnTextPage, flat])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return
-      if (e.key === 'ArrowRight') goTo(page + 1)
-      else if (e.key === 'ArrowLeft') goTo(page - 1)
+      if (e.key === 'ArrowRight') goTo(cur + 1)
+      else if (e.key === 'ArrowLeft') goTo(cur - 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -285,7 +374,7 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
       }
     }
     if (s.dragging && layout) {
-      if ((page === 0 && dx > 0) || (page === layout.pages && dx < 0)) dx *= 0.25
+      if ((cur === 0 && dx > 0) || (cur === lastPage && dx < 0)) dx *= 0.25
       setDragX(dx)
     }
   }
@@ -303,7 +392,7 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
       setAnim(true)
       setDragX(0)
       if (!cancelled && size && (Math.abs(dx) > size.w * 0.2 || (Math.abs(dx) > 40 && speed > 0.35))) {
-        goTo(page + (dx < 0 ? 1 : -1))
+        goTo(cur + (dx < 0 ? 1 : -1))
       }
     } else if (!cancelled && !s.moved && !s.held && s.ti >= 0) {
       setHeld(null)
@@ -315,7 +404,7 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
   const heldEntry = heldToken?.k ? (data.words[heldToken.k] ?? null) : null
   const selectedSentence = selected >= 0 ? flat.sentences[selected] : null
   const heldSentence = held !== null ? flat.tokenSentence[held] : -1
-  const onEnd = layout !== null && page >= layout.pages
+  const onEndCard = layout !== null && cur >= layout.pages
 
   return (
     <div className="reader" data-testid="reader">
@@ -341,7 +430,7 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
           <div
             className={anim && !dragging ? 'strip anim' : 'strip'}
             data-testid="strip"
-            style={{ transform: `translateX(${-page * size.w + dragX}px)` }}
+            style={{ transform: `translateX(${-cur * size.w + dragX}px)` }}
           >
             <div
               className="columns"
@@ -372,14 +461,30 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
                 </p>
               ))}
             </div>
-            {layout && (
+            <EndActions
+              ref={actionsRef}
+              textId={textId}
+              title={data.title}
+              hasQuiz={!!data.quiz}
+              initialReads={initialReads}
+              className={fits ? 'end-actions inline' : 'end-actions inline measuring'}
+              testId="end-actions-inline"
+              style={{
+                left: layout ? (layout.pages - 1) * size.w + PAD_X : PAD_X,
+                top: layout ? PAD_Y + layout.lastBottom + END_GAP : PAD_Y,
+                width: metrics.cw,
+              }}
+              active={fits && cur === lastPage}
+            />
+            {layout && !fits && (
               <EndCard
                 textId={textId}
                 title={data.title}
                 hasQuiz={!!data.quiz}
+                initialReads={initialReads}
                 left={layout.pages * size.w}
                 width={size.w}
-                active={onEnd}
+                active={onEndCard}
               />
             )}
           </div>
@@ -390,7 +495,7 @@ function ReaderView({ textId, data, initialPosition }: { textId: string; data: T
           ‹ Library
         </button>
         <div className="count" data-testid="page-count" aria-live="polite">
-          {layout ? (onEnd ? 'End' : `${page + 1} of ${layout.pages}`) : ''}
+          {layout ? (onEndCard ? 'End' : `${cur + 1} of ${layout.pages}`) : ''}
         </div>
         <button onClick={() => setSheet(true)} aria-label="Display settings">
           Aa

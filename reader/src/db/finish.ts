@@ -77,6 +77,43 @@ export async function getLastSession(database: ReaderDB = db): Promise<ReadingSe
   return all.filter((s) => !s.undone).sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0]
 }
 
+/**
+ * Reverses sessions and the word counts they added. Runs inside the caller's
+ * transaction (texts, wordStats, readingSessions).
+ */
+async function undoSessions(sessions: ReadingSession[], database: ReaderDB): Promise<void> {
+  const ids = new Set(sessions.map((s) => s.id))
+  for (const session of sessions) await database.readingSessions.update(session.id!, { undone: true })
+
+  const remaining = (await database.readingSessions.toArray()).filter((s) => !s.undone && !ids.has(s.id))
+  const removed: Record<string, number> = {}
+  for (const session of sessions) {
+    for (const [key, count] of Object.entries(session.counts)) removed[key] = (removed[key] ?? 0) + count
+  }
+  for (const [key, count] of Object.entries(removed)) {
+    const stat = await database.wordStats.get(key)
+    if (!stat) continue
+    const timesRead = stat.timesRead - count
+    if (timesRead <= 0) {
+      await database.wordStats.delete(key)
+      continue
+    }
+    const dates = remaining.filter((s) => s.counts[key]).map((s) => s.completedDate).sort()
+    await database.wordStats.update(key, {
+      timesRead,
+      firstRead: dates[0] ?? stat.firstRead,
+      lastRead: dates[dates.length - 1] ?? stat.lastRead,
+    })
+  }
+
+  const perText: Record<string, number> = {}
+  for (const session of sessions) perText[session.textId] = (perText[session.textId] ?? 0) + 1
+  for (const [textId, n] of Object.entries(perText)) {
+    const meta = await database.texts.get(textId)
+    if (meta) await database.texts.update(textId, { finishedCount: Math.max(0, meta.finishedCount - n) })
+  }
+}
+
 /** Reverses the most recent session and the counts it added. */
 export async function undoLastFinish(
   database: ReaderDB = db,
@@ -87,29 +124,25 @@ export async function undoLastFinish(
     async () => {
       const session = await getLastSession(database)
       if (!session || session.id === undefined) return { status: 'nothing' as const }
-      await database.readingSessions.update(session.id, { undone: true })
-
-      const remaining = (await database.readingSessions.toArray()).filter((s) => !s.undone)
-      for (const [key, count] of Object.entries(session.counts)) {
-        const stat = await database.wordStats.get(key)
-        if (!stat) continue
-        const timesRead = stat.timesRead - count
-        if (timesRead <= 0) {
-          await database.wordStats.delete(key)
-          continue
-        }
-        const dates = remaining.filter((s) => s.counts[key]).map((s) => s.completedDate).sort()
-        await database.wordStats.update(key, {
-          timesRead,
-          firstRead: dates[0] ?? stat.firstRead,
-          lastRead: dates[dates.length - 1] ?? stat.lastRead,
-        })
-      }
-      const meta = await database.texts.get(session.textId)
-      if (meta) {
-        await database.texts.update(session.textId, { finishedCount: Math.max(0, meta.finishedCount - 1) })
-      }
+      await undoSessions([session], database)
       return { status: 'undone' as const, session }
+    },
+  )
+}
+
+/** Reverses every read of a text and the counts they added, leaving it unread. */
+export async function markUnread(textId: string, database: ReaderDB = db): Promise<{ undone: number }> {
+  return database.transaction(
+    'rw',
+    [database.texts, database.wordStats, database.readingSessions],
+    async () => {
+      const sessions = (await database.readingSessions.where('textId').equals(textId).toArray()).filter(
+        (s) => !s.undone && s.id !== undefined,
+      )
+      await undoSessions(sessions, database)
+      const meta = await database.texts.get(textId)
+      if (meta && meta.finishedCount !== 0) await database.texts.update(textId, { finishedCount: 0 })
+      return { undone: sessions.length }
     },
   )
 }

@@ -10,6 +10,11 @@ export interface ThemeColors {
   wordHold: string
   accent: string
   accentText: string
+  /** Pinyin tone colors (Pleco's hues, lightness adjusted for 4.5:1 on bg and panel). */
+  tone1: string
+  tone2: string
+  tone3: string
+  tone4: string
 }
 
 export const THEMES: Record<ThemeName, ThemeColors> = {
@@ -23,6 +28,10 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     wordHold: '#ffd84d',
     accent: '#1f4e8c',
     accentText: '#ffffff',
+    tone1: '#c2393a',
+    tone2: '#467735',
+    tone3: '#4a48ee',
+    tone4: '#8c46d0',
   },
   dark: {
     bg: '#000000',
@@ -34,6 +43,10 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     wordHold: '#5c5c60',
     accent: '#7cb2ff',
     accentText: '#000000',
+    tone1: '#cf5c5d',
+    tone2: '#82be6d',
+    tone3: '#7170f2',
+    tone4: '#9f64d8',
   },
   sepia: {
     bg: '#f4ecd8',
@@ -45,6 +58,10 @@ export const THEMES: Record<ThemeName, ThemeColors> = {
     wordHold: '#d4b06a',
     accent: '#7a4b12',
     accentText: '#ffffff',
+    tone1: '#b23435',
+    tone2: '#406c30',
+    tone3: '#4846ee',
+    tone4: '#8337cd',
   },
 }
 
@@ -81,5 +98,9 @@ export function themeCssVars(theme: ThemeName): Record<string, string> {
     '--word-hold': c.wordHold,
     '--accent': c.accent,
     '--accent-text': c.accentText,
+    '--tone1': c.tone1,
+    '--tone2': c.tone2,
+    '--tone3': c.tone3,
+    '--tone4': c.tone4,
   }
 }

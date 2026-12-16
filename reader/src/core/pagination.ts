@@ -32,6 +32,31 @@ export function groupTokens(tokens: Token[]): number[][] {
   return groups
 }
 
+const LONG_RUN = 16
+const UNBREAKABLE = /^[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+$/u
+
+/**
+ * Marks the groups that hold part of a long run of non-word tokens with no
+ * space or Chinese in it (a URL, an email address, a long Latin string). Such a
+ * run has no line-break opportunity, so those groups must be allowed to break
+ * anywhere or they spill past the page edge.
+ */
+export function breakableGroups(tokens: Token[], groups: number[][]): boolean[] {
+  const breakable = new Array<boolean>(tokens.length).fill(false)
+  let start = 0
+  while (start < tokens.length) {
+    let end = start
+    let length = 0
+    while (end < tokens.length && tokens[end].p && UNBREAKABLE.test(tokens[end].t)) {
+      length += tokens[end].t.length
+      end++
+    }
+    if (length > LONG_RUN) breakable.fill(true, start, end)
+    start = Math.max(end, start + 1)
+  }
+  return groups.map((g) => g.some((i) => breakable[i]))
+}
+
 export function linesPerPage(availableHeight: number, lineHeight: number): number {
   return Math.max(1, Math.floor(availableHeight / lineHeight))
 }

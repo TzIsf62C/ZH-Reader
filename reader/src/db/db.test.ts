@@ -5,7 +5,7 @@ import { validateTextFile } from '../core/schema.ts'
 import type { TextFile } from '../core/types.ts'
 import { backupReminderDue, buildBackup, checkBackup, restoreBackup } from './backup.ts'
 import { createDb, getSettings, updateSettings, type ReaderDB } from './db.ts'
-import { finishText, getLastSession, undoLastFinish } from './finish.ts'
+import { finishText, getLastSession, markUnread, undoLastFinish } from './finish.ts'
 import { importTexts, storeText } from './importer.ts'
 import { latestQuizAttempts, saveQuizAttempt, scoreQuiz } from './quiz.ts'
 import { addVocab, filterAndSortVocab, removeVocab } from './vocab.ts'
@@ -141,6 +141,28 @@ describe('finish flow', () => {
     await undoLastFinish(db)
     expect(await db.wordStats.count()).toBe(0)
     expect((await undoLastFinish(db)).status).toBe('nothing')
+  })
+
+  it('mark unread reverses every read of one text and leaves other texts alone', async () => {
+    const a = sample('sample-simplified.json')
+    const b = sample('sample-traditional.json')
+    await storeText(a, db)
+    await storeText(b, db)
+    await finishText(b.textId, { today: '2026-11-15' }, db)
+    const onlyB = await db.wordStats.toArray()
+    await finishText(a.textId, { today: '2026-11-16' }, db)
+    await finishText(a.textId, { today: '2026-11-17', confirmRepeat: true }, db)
+    expect((await db.texts.get(a.textId))?.finishedCount).toBe(2)
+
+    expect(await markUnread(a.textId, db)).toEqual({ undone: 2 })
+    expect((await db.texts.get(a.textId))?.finishedCount).toBe(0)
+    expect((await db.texts.get(b.textId))?.finishedCount).toBe(1)
+    expect(await db.wordStats.toArray()).toEqual(onlyB)
+    expect((await getLastSession(db))?.textId).toBe(b.textId)
+
+    // unread already: nothing to undo; the first finish counts without asking again
+    expect(await markUnread(a.textId, db)).toEqual({ undone: 0 })
+    expect((await finishText(a.textId, { today: '2026-11-18' }, db)).status).toBe('finished')
   })
 
   it('counts simplified and traditional readings toward the same word', async () => {

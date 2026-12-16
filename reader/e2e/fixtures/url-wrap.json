@@ -1,0 +1,1060 @@
+{
+ "schemaVersion": 1,
+ "textId": "url-wrap-fixture",
+ "title": "Links",
+ "script": "simp",
+ "createdAt": "2026-12-15T00:00:00Z",
+ "stats": {
+  "wordCount": 60,
+  "uniqueWords": 2,
+  "hskCoverage": {
+   "1": 60
+  }
+ },
+ "paragraphs": [
+  {
+   "sentences": [
+    {
+     "id": "p0s0",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s1",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s2",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s3",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s4",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s5",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s6",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s7",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s8",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s9",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s10",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s11",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s12",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s13",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s14",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s15",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s16",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s17",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s18",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s19",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s20",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s21",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s22",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s23",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s24",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s25",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s26",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s27",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s28",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    },
+    {
+     "id": "p0s29",
+     "translation": "Please look at the link.",
+     "tokens": [
+      {
+       "t": "请",
+       "k": "请",
+       "py": "qǐng",
+       "def": "please"
+      },
+      {
+       "t": "看",
+       "k": "看",
+       "py": "kàn",
+       "def": "to look"
+      },
+      {
+       "t": "https",
+       "p": true
+      },
+      {
+       "t": "://",
+       "p": true
+      },
+      {
+       "t": "www.example.com/articles/2026/12/a-very-long-path-that-keeps-going?id=1234567890&ref=reader",
+       "p": true
+      },
+      {
+       "t": "。",
+       "p": true
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "words": {
+  "请": {
+   "simp": "请",
+   "trad": "請",
+   "py": "qǐng",
+   "def": "please",
+   "countInText": 30,
+   "hsk": "1",
+   "defSource": "dictionary"
+  },
+  "看": {
+   "simp": "看",
+   "trad": "看",
+   "py": "kàn",
+   "def": "to look",
+   "countInText": 30,
+   "hsk": "1",
+   "defSource": "dictionary"
+  }
+ }
+}

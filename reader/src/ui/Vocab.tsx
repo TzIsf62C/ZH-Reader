@@ -14,6 +14,7 @@ import {
 } from '../db/vocab.ts'
 import { hskLabel, useSettings } from './hooks.ts'
 import { Modal } from './Modal.tsx'
+import { Pinyin } from './Pinyin.tsx'
 import { SourceDetail } from './SourceDetail.tsx'
 
 const HSK_OPTIONS: [HskFilter, string][] = [
@@ -100,7 +101,7 @@ export default function Vocab() {
               <span className="vocab-word" lang={settings.scriptDisplay === 'trad' ? 'zh-Hant' : 'zh-Hans'}>
                 {settings.scriptDisplay === 'trad' ? e.trad : e.simp}
               </span>
-              <span>{e.py}</span>
+              <Pinyin py={e.py} />
               <span className="badge hsk">{hskLabel(e.hsk)}</span>
               <span className="badge">{st === 'learned' ? 'Learned' : 'New'}</span>
               {e.defSource && (

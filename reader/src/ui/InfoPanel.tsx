@@ -6,6 +6,7 @@ import type { Token, WordEntry } from '../core/types.ts'
 import { db } from '../db/db.ts'
 import { addVocab } from '../db/vocab.ts'
 import { hskLabel, useSettings } from './hooks.ts'
+import { Pinyin } from './Pinyin.tsx'
 import { SourceDetail } from './SourceDetail.tsx'
 
 export interface InfoPanelProps {
@@ -46,7 +47,7 @@ export function InfoPanel({
           <span className="word" lang="zh">
             {shown}
           </span>
-          <span className="py">{token.py ?? entry.py}</span>
+          <Pinyin className="py" py={token.py ?? entry.py} />
           <span className="badge hsk" data-testid="hsk-badge">
             {hskLabel(entry.hsk)}
           </span>

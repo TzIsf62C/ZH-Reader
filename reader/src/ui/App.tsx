@@ -34,7 +34,7 @@ export default function App() {
 
   return (
     <SettingsContext.Provider value={settings}>
-      <div className="shell">
+      <div className={pathname.startsWith('/read/') ? 'shell full' : 'shell'}>
         <Routes>
           <Route path="/" element={<Library />} />
           <Route path="/read/:textId" element={<Reader />} />

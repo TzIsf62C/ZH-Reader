@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  breakableGroups,
   firstTokenOnPage,
   groupTokens,
   linesPerPage,
@@ -53,8 +54,9 @@ describe('pagination helpers', () => {
   })
 })
 
+const tok = (t: string, p = false): Token => (p ? { t, p } : { t, k: t })
+
 describe('token grouping', () => {
-  const tok = (t: string, p = false): Token => (p ? { t, p } : { t, k: t })
   it('keeps closing punctuation with the previous word and openers with the next', () => {
     const tokens = [tok('说'), tok('：', true), tok('“', true), tok('明天'), tok('。', true), tok('”', true)]
     expect(groupTokens(tokens)).toEqual([[0, 1], [2, 3, 4, 5]])
@@ -63,6 +65,20 @@ describe('token grouping', () => {
   it('leaves standalone non-word tokens in their own group', () => {
     const tokens = [tok('9', true), tok('点'), tok('ATM', true)]
     expect(groupTokens(tokens)).toEqual([[0], [1], [2]])
+  })
+})
+
+describe('breakableGroups', () => {
+  it('marks every group of a long URL split into several tokens', () => {
+    const tokens = [tok('见'), tok('https', true), tok('://', true), tok('example.com/a/b', true), tok('。', true)]
+    const groups = groupTokens(tokens)
+    expect(breakableGroups(tokens, groups)).toEqual(groups.map((g) => g.some((i) => i >= 1 && i <= 3)))
+    expect(breakableGroups(tokens, groups).some(Boolean)).toBe(true)
+  })
+
+  it('leaves short Latin, spaced text and Chinese punctuation alone', () => {
+    const tokens = [tok('ATM', true), tok('机'), tok('hello world foo bar', true), tok('，', true), tok('好')]
+    expect(breakableGroups(tokens, groupTokens(tokens)).some(Boolean)).toBe(false)
   })
 })
 
@@ -82,6 +98,10 @@ describe('themes', () => {
     expect(contrastRatio(c.muted, c.panel)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(c.accentText, c.accent)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(c.accent, c.bg)).toBeGreaterThanOrEqual(4.5)
+    for (const tone of [c.tone1, c.tone2, c.tone3, c.tone4]) {
+      expect(contrastRatio(tone, c.bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(tone, c.panel)).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('has CJK font stacks', () => {

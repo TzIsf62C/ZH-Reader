@@ -13,6 +13,10 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  --tone1: #c2393a;
+  --tone2: #467735;
+  --tone3: #4a48ee;
+  --tone4: #8c46d0;
 }
 
 * {
@@ -96,15 +100,22 @@ input[type='number'] {
   display: flex;
   flex-direction: column;
   height: 100%;
+  padding-top: var(--safe-top);
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
+}
+
+/* The top inset (iPhone notch / status bar) sits outside the scrolling areas so content never
+   scrolls under it. The reader paints it in the panel color; its own padding replaces the shell's. */
+.shell.full {
+  padding: 0;
 }
 
 .screen {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: calc(var(--safe-top) + 16px) 16px 16px;
+  padding: 16px;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -372,9 +383,10 @@ input[type='number'] {
   display: flex;
   flex-direction: column;
   height: 100%;
+  padding-top: var(--safe-top);
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
-  background: var(--bg);
+  background: linear-gradient(var(--panel), var(--panel)) top / 100% var(--safe-top) no-repeat, var(--bg);
   color: var(--text);
   user-select: none;
   -webkit-user-select: none;
@@ -383,8 +395,10 @@ input[type='number'] {
 
 .info-panel {
   flex: none;
+  display: flex;
+  flex-direction: column;
   height: clamp(150px, 24dvh, 210px);
-  padding: calc(var(--safe-top) + 8px) 14px 8px;
+  padding: 8px 14px;
   overflow-y: auto;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
@@ -407,6 +421,22 @@ input[type='number'] {
   font-size: 18px;
 }
 
+.tone1 {
+  color: var(--tone1);
+}
+
+.tone2 {
+  color: var(--tone2);
+}
+
+.tone3 {
+  color: var(--tone3);
+}
+
+.tone4 {
+  color: var(--tone4);
+}
+
 .info-panel .def {
   margin: 2px 0;
   font-size: 16px;
@@ -425,6 +455,11 @@ input[type='number'] {
 }
 
 .info-panel .hint {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   color: var(--muted);
   font-size: 14px;
   margin-top: 4px;
@@ -501,6 +536,14 @@ input[type='number'] {
   white-space: pre-wrap;
 }
 
+/* URLs and other long Latin runs may break anywhere so they stay inside their page. */
+.columns .grp.brk,
+.columns .grp.brk .np {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .columns .w {
   padding-block: 0.3em;
   border-radius: 4px;
@@ -527,6 +570,27 @@ input[type='number'] {
 
 .end-card h2 {
   margin: 0;
+}
+
+.end-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.end-actions [role='status']:empty {
+  display: none;
+}
+
+/* The end buttons under the last line of text, when they fit on that page. */
+.end-actions.inline {
+  position: absolute;
+  font-family: var(--ui-font);
+}
+
+.end-actions.inline.measuring {
+  visibility: hidden;
 }
 
 .reader-footer {

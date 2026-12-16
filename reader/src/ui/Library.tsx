@@ -128,7 +128,7 @@ export default function Library() {
                 <span className="badge">{SCRIPT_LABEL[t.script]}</span>
                 <span>{t.length.toLocaleString()} characters</span>
                 <span>{t.wordCount.toLocaleString()} words</span>
-                <span>Finished ×{t.finishedCount}</span>
+                <span>Read ×{t.finishedCount}</span>
                 {quizScores?.has(t.textId) && (
                   <span data-testid="quiz-score">
                     Quiz {quizScores.get(t.textId)!.score}/{quizScores.get(t.textId)!.total}

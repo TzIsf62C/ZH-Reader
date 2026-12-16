@@ -29,12 +29,18 @@ async function openText(page: Page, title: RegExp) {
   await expect(page.getByTestId('page-count')).toContainText(/of|End/)
 }
 
+/** The end buttons under the last line of text (present only when they fit there and that page is open). */
+const inlineEnd = (page: Page) => page.locator('[data-testid="end-actions-inline"]:not([inert]):not(.measuring)')
+
+/** Goes to the end: the End page, or the last page of text when the buttons fit under it. */
 async function goToEnd(page: Page) {
-  for (let i = 0; i < 12 && !(await page.getByTestId('page-count').textContent())?.includes('End'); i++) {
+  const atEnd = async () =>
+    (await page.getByTestId('page-count').textContent())?.includes('End') || (await inlineEnd(page).count()) > 0
+  for (let i = 0; i < 20 && !(await atEnd()); i++) {
     await page.keyboard.press('ArrowRight')
     await page.waitForTimeout(300)
   }
-  await expect(page.getByTestId('page-count')).toHaveText('End')
+  await expect(page.getByRole('button', { name: 'Mark Read' })).toBeVisible()
 }
 
 async function setDisplay(page: Page, fn: () => Promise<void>) {
@@ -117,15 +123,18 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await expect(page.getByRole('button', { name: 'In vocab ✓' })).toBeVisible()
 
   await goToEnd(page)
-  await page.getByRole('button', { name: 'Mark as finished' }).click()
+  // Nothing to undo yet, and no second way back to the library at the end.
+  await expect(page.getByRole('button', { name: 'Mark unread' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Back to library' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Mark Read' }).click()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByTestId('library-notice')).toContainText('Counted 39 words in “去银行')
-  await expect(page.getByTestId('library-item')).toContainText('Finished ×1')
+  await expect(page.getByTestId('library-item')).toContainText('Read ×1')
 
   await openText(page, /去银行/)
   await goToEnd(page)
-  await page.getByRole('button', { name: 'Mark as finished' }).click()
-  await expect(page.getByRole('dialog')).toContainText('You already finished this on')
+  await page.getByRole('button', { name: 'Mark Read' }).click()
+  await expect(page.getByRole('dialog')).toContainText('You already read this on')
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Don’t count' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Cancel' }).click()
 
@@ -139,6 +148,87 @@ test('hold shows word info in the top panel; tap panel toggles translation; fini
   await page.getByRole('link', { name: 'Vocab' }).click()
   await expect(page.getByTestId('vocab-item')).toHaveCount(1)
   await expect(page.getByTestId('vocab-item')).toContainText('银行')
+
+  // Mark unread removes the read and its counts.
+  await page.getByRole('link', { name: 'Library' }).click()
+  await openText(page, /去银行/)
+  await goToEnd(page)
+  await page.getByRole('button', { name: 'Mark unread' }).click()
+  await expect(page.getByRole('dialog')).toContainText('This removes the read of “去银行')
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark unread' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Marked unread.' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Mark unread' })).toHaveCount(0)
+  await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
+  await expect(page.getByTestId('library-item')).toContainText('Read ×0')
+  await page.getByRole('link', { name: 'Stats' }).click()
+  await expect(page.getByTestId('total-exposures')).toHaveText('0')
+})
+
+test('pinyin is colored by tone', async ({ page }) => {
+  await importFiles(page, 'sample-simplified.json')
+  await openText(page, /去银行/)
+  const box = (await page.locator('.columns .w', { hasText: /^银行$/ }).first().boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(700)
+  await page.mouse.up()
+  const py = page.getByTestId('word-info').locator('.py')
+  await expect(py).toHaveText('yínháng')
+  await expect(py.locator('.tone2')).toHaveText(['yín', 'háng'])
+})
+
+test('the end buttons go under the last line when they fit', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  await importFiles(page, 'sample-simplified.json')
+  await openText(page, /去银行/)
+  await goToEnd(page)
+  const { page: n, total } = await pageCount(page)
+  expect(n).toBe(total)
+  await expect(page.getByTestId('end-card')).toHaveCount(0)
+  const last = (await page.locator('.columns [data-ti]').last().boundingBox())!
+  const buttons = (await inlineEnd(page).boundingBox())!
+  const area = (await page.getByTestId('page-area').boundingBox())!
+  expect(buttons.y).toBeGreaterThan(last.y + last.height)
+  expect(buttons.y + buttons.height).toBeLessThanOrEqual(area.y + area.height)
+  // Arriving there counts as fully read.
+  await page.waitForTimeout(500)
+  await page.locator('.reader-footer').getByRole('button', { name: 'Back to library' }).click()
+  await expect(page.getByTestId('library-item')).toContainText('100% read')
+  // ...and reopening returns to that page.
+  await openText(page, /去银行/)
+  await expect(inlineEnd(page)).toHaveCount(1)
+})
+
+test('the end buttons get their own page when they do not fit', async ({ page }) => {
+  // One page of text with too little room left under it for the buttons.
+  await page.setViewportSize({ width: 390, height: 664 })
+  await importFiles(page, 'sample-simplified.json')
+  await openText(page, /去银行/)
+  await goToEnd(page)
+  await expect(page.getByTestId('page-count')).toHaveText('End')
+  await expect(inlineEnd(page)).toHaveCount(0)
+  await expect(page.getByTestId('end-card')).toContainText('Not read yet')
+})
+
+test('long URLs wrap inside their page', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('import-input').setInputFiles(path.resolve(import.meta.dirname, 'fixtures/url-wrap.json'))
+  await openText(page, /Links/)
+  const overflow = await page.evaluate(() => {
+    const cols = document.querySelector<HTMLElement>('.columns')!
+    const box = cols.getBoundingClientRect()
+    const step = document.querySelector<HTMLElement>('.page-area')!.clientWidth
+    const bad: string[] = []
+    for (const el of cols.querySelectorAll<HTMLElement>('[data-ti]')) {
+      for (const r of el.getClientRects()) {
+        const pageIndex = Math.floor((r.left - box.left + 1) / step)
+        if (r.right - box.left > pageIndex * step + box.width + 1) bad.push(el.textContent ?? '')
+      }
+    }
+    return bad
+  })
+  expect(overflow).toEqual([])
+  expect(await page.locator('.columns .grp.brk').count()).toBeGreaterThan(0)
 })
 
 test('word panel labels each definition source and shows its evidence on demand', async ({ page }) => {
@@ -268,7 +358,7 @@ test('take quiz: finishes the text, one question at a time, score in the library
 
   const item = page.getByTestId('library-item')
   await expect(item.getByTestId('quiz-score')).toHaveText('Quiz 2/3')
-  await expect(item).toContainText('Finished ×1')
+  await expect(item).toContainText('Read ×1')
 
   // A retake on a finished text asks whether to count it again; Don't count still starts the quiz.
   await openText(page, /在銀行/)
@@ -283,7 +373,7 @@ test('take quiz: finishes the text, one question at a time, score in the library
   await expect(page.getByTestId('quiz-score')).toHaveText('You got 3 of 3 right.')
   await page.getByRole('button', { name: 'Return to library' }).click()
   await expect(item.getByTestId('quiz-score')).toHaveText('Quiz 3/3')
-  await expect(item).toContainText('Finished ×1')
+  await expect(item).toContainText('Read ×1')
 })
 
 test('a quiz left partway is not saved; texts without a quiz have no Take Quiz', async ({ page }) => {
@@ -294,7 +384,7 @@ test('a quiz left partway is not saved; texts without a quiz have no Take Quiz',
   await page.getByRole('button', { name: /^B\./ }).click()
   await page.getByRole('button', { name: 'Quit quiz' }).click()
   const simplified = page.getByTestId('library-item').filter({ hasText: /去银行/ })
-  await expect(simplified).toContainText('Finished ×1')
+  await expect(simplified).toContainText('Read ×1')
   await expect(simplified.getByTestId('quiz-score')).toHaveCount(0)
 
   await page.goto('/#/quiz/not-a-text')
@@ -302,8 +392,7 @@ test('a quiz left partway is not saved; texts without a quiz have no Take Quiz',
 
   await page.goto('/')
   await openText(page, /长文本/)
-  // The end card is pages away (inert), so look for its buttons without the accessibility tree.
-  const endCard = page.getByTestId('end-card')
-  await expect(endCard.locator('button', { hasText: 'Mark as finished' })).toHaveCount(1)
-  await expect(endCard.locator('button', { hasText: 'Take Quiz' })).toHaveCount(0)
+  // The end buttons are pages away (inert), so look for them without the accessibility tree.
+  await expect(page.locator('button', { hasText: 'Mark Read' }).first()).toBeAttached()
+  await expect(page.locator('button', { hasText: 'Take Quiz' })).toHaveCount(0)
 })
