@@ -7,9 +7,10 @@ import { backupReminderDue, buildBackup, checkBackup, restoreBackup } from './ba
 import { createDb, getSettings, updateSettings, type ReaderDB } from './db.ts'
 import { finishText, markUnread } from './finish.ts'
 import { buildMeta, buildTextsExport, importTexts, storeText } from './importer.ts'
+import { recordLookup } from './lookups.ts'
 import { latestQuizAttempts, saveQuizAttempt, scoreQuiz } from './quiz.ts'
 import { allTags, applyTagChanges, canonicalTag, normalizeTag } from './tags.ts'
-import { addVocab, filterAndSortVocab, removeVocab } from './vocab.ts'
+import { addVocab, filterAndSortVocab, removeVocab, vocabSourceFor } from './vocab.ts'
 import { computeTotals, rangeTotals, replaySessions, textLevel, wordSeries, wordStatus } from '../core/stats.ts'
 
 const raw = (name: string) => readFileSync(new URL(`../../../samples/${name}`, import.meta.url), 'utf8')
@@ -291,6 +292,104 @@ describe('vocab', () => {
   })
 })
 
+describe('lookups and auto-add', () => {
+  const day = (d: number) => new Date(2026, 11, d, 12)
+  const hold = (key: string, textId: string, when: Date, data: TextFile) =>
+    recordLookup(
+      { key, textId, hsk: data.words[key].hsk, sentence: '今天我去银行。', vocab: vocabSourceFor(key, { t: key, k: key }, data.words[key]) },
+      when,
+      db,
+    )
+
+  it('auto-adds a word on its second day of lookups, counting each day once', async () => {
+    const data = sample('sample-simplified.json')
+    // 银行 is HSK 3: one day scores 1.5, two days in one text ≈ 3.0.
+    expect(await hold('银行', 'a', day(1), data)).toBe('recorded')
+    expect(await hold('银行', 'a', day(1), data)).toBe('recorded')
+    expect(await hold('银行', 'a', day(1), data)).toBe('recorded')
+    expect(await db.vocab.count()).toBe(0)
+    expect(await hold('银行', 'a', day(2), data)).toBe('auto-added')
+    const entry = await db.vocab.get('银行')
+    expect(entry).toMatchObject({ key: '银行', hsk: '3', autoAddedAt: day(2).getTime(), def: data.words['银行'].def })
+    // Every hold is kept, with its sentence.
+    expect(await db.lookups.count()).toBe(4)
+    expect((await db.lookups.toArray())[0]).toMatchObject({ date: '2026-12-01', sentence: '今天我去银行。' })
+  })
+
+  it('leaves an existing vocab entry alone', async () => {
+    const data = sample('sample-simplified.json')
+    await addVocab({ key: '银行', entry: data.words['银行'] }, db)
+    const before = await db.vocab.get('银行')
+    await hold('银行', 'a', day(1), data)
+    expect(await hold('银行', 'b', day(2), data)).toBe('recorded')
+    expect(await db.vocab.get('银行')).toEqual(before)
+  })
+
+  it('after a removal, only new lookups can re-add the word', async () => {
+    const data = sample('sample-simplified.json')
+    await hold('银行', 'a', day(1), data)
+    await hold('银行', 'a', day(2), data)
+    await removeVocab('银行', db, day(2).getTime() + 1)
+    expect(await db.vocabDismissals.get('银行')).toEqual({ key: '银行', dismissedAt: day(2).getTime() + 1 })
+    // Old lookups would qualify it, but they no longer count.
+    expect(await hold('银行', 'a', day(3), data)).toBe('recorded')
+    expect(await db.vocab.count()).toBe(0)
+    expect(await hold('银行', 'a', day(4), data)).toBe('auto-added')
+    // Lookups are never deleted.
+    expect(await db.lookups.count()).toBe(4)
+  })
+
+  it('uses the threshold from settings', async () => {
+    const data = sample('sample-simplified.json')
+    await updateSettings({ priorityThreshold: 1 }, db)
+    expect(await hold('银行', 'a', day(1), data)).toBe('auto-added')
+  })
+
+  it('filters and sorts vocab by priority', async () => {
+    const data = sample('sample-simplified.json')
+    for (const k of ['银行', '护照', '失望']) await addVocab({ key: k, entry: data.words[k] }, db)
+    const entries = await db.vocab.toArray()
+    const scores = new Map([
+      ['护照', { priorityScore: 3, lifetimeLookupCount: 3, totalLookups: 3, distinctTexts: 1, isHighValue: true }],
+      ['失望', { priorityScore: 1, lifetimeLookupCount: 1, totalLookups: 1, distinctTexts: 1, isHighValue: false }],
+    ])
+    const opts = { hsk: 'all', threshold: 10, script: 'simp' as const }
+    const keys = (status: 'all' | 'priority', sort: 'priority' | 'alpha') =>
+      filterAndSortVocab(entries, new Map(), { ...opts, status, sort }, scores).map((e) => e.key)
+    expect(keys('priority', 'alpha')).toEqual(['护照'])
+    expect(keys('all', 'priority')).toEqual(['护照', '失望', '银行'])
+  })
+
+  it('backs up lookups and removals, and restores older backups without them', async () => {
+    const data = sample('sample-simplified.json')
+    await hold('银行', 'a', day(1), data)
+    await removeVocab('护照', db, 5)
+    const json = JSON.parse(JSON.stringify(await buildBackup(1, db)))
+    const check = checkBackup(json)
+    if (!check.ok) throw new Error(check.error)
+    const clean = createDb(`clean-${++n}`)
+    await clean.open()
+    await restoreBackup(check.backup, clean)
+    expect(await clean.lookups.toArray()).toEqual(await db.lookups.toArray())
+    expect(await clean.vocabDismissals.toArray()).toEqual([{ key: '护照', dismissedAt: 5 }])
+
+    const old = JSON.parse(JSON.stringify(await buildBackup(1, db)))
+    delete old.tables.lookups
+    delete old.tables.vocabDismissals
+    old.tables.vocab = []
+    const oldCheck = checkBackup(old)
+    if (!oldCheck.ok) throw new Error(oldCheck.error)
+    await restoreBackup(oldCheck.backup, clean)
+    expect(await clean.lookups.count()).toBe(0)
+    expect(await clean.vocabDismissals.count()).toBe(0)
+
+    const bad = JSON.parse(JSON.stringify(await buildBackup(1, db)))
+    bad.tables.lookups.push({ key: 3 }, null)
+    const badCheck = checkBackup(bad)
+    expect(badCheck.ok && badCheck.backup.tables.lookups).toHaveLength(1)
+  })
+})
+
 describe('backup and restore', () => {
   it('export then restore on a clean install reproduces the same stats', async () => {
     const a = sample('sample-simplified.json')
@@ -487,7 +586,8 @@ describe('quiz attempts', () => {
 
     const upgraded = createDb(name)
     await upgraded.open()
-    expect(upgraded.verno).toBe(3)
+    expect(upgraded.verno).toBe(4)
+    expect(await upgraded.lookups.count()).toBe(0)
     expect((await upgraded.textData.get(a.textId))?.data.title).toBe(a.title)
     await saveQuizAttempt(a.textId, a.quiz!, [1, 3, 0], 1_000, upgraded)
     expect(await upgraded.quizAttempts.where('textId').equals(a.textId).count()).toBe(1)

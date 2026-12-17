@@ -102,6 +102,42 @@ export default function SettingsPage() {
         />
       </div>
 
+      <h2>Auto-add vocab</h2>
+      <p className="muted">
+        Each word you hold scores points, at most once a day. Recent lookups, lookups in several texts and
+        lower HSK levels score more. A word reaching the threshold is added to your vocab.
+      </p>
+      <div className="field">
+        <label htmlFor="priority-threshold">Priority threshold</label>
+        <input
+          id="priority-threshold"
+          type="number"
+          min={0.1}
+          step={0.1}
+          value={s.priorityThreshold}
+          style={{ width: 90 }}
+          onChange={(e) => {
+            const n = Number(e.target.value)
+            if (Number.isFinite(n) && n > 0) void updateSettings({ priorityThreshold: n })
+          }}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="priority-half-life">Lookup weight halves every (days)</label>
+        <input
+          id="priority-half-life"
+          type="number"
+          min={1}
+          max={3650}
+          value={s.priorityHalfLifeDays}
+          style={{ width: 90 }}
+          onChange={(e) => {
+            const n = Math.round(Number(e.target.value))
+            if (n >= 1) void updateSettings({ priorityHalfLifeDays: n })
+          }}
+        />
+      </div>
+
       <h2>Backup and restore</h2>
       <p className="muted" data-testid="last-export">
         Last export: {s.lastExportAt ? new Date(s.lastExportAt).toLocaleString() : 'never'}
@@ -139,7 +175,7 @@ export default function SettingsPage() {
         />
       </div>
       <p className="muted">
-        Export everything saves your texts, vocab, word counts, reading history (which the Stats charts are
+        Export everything saves your texts, vocab, word counts, lookups, reading history (which the Stats charts are
         built from), quiz scores and settings. Phone storage can be cleared if the app is unused for a while, so
         export regularly. Export texts saves only the texts, with no reading data, for sharing or moving them;
         import that file from the Library to add the texts.

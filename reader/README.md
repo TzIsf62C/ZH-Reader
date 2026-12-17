@@ -38,7 +38,16 @@ annotations are hand-written illustrative data, not real HSK data.
 
 Dexie tables: `texts` (metadata, position, finishedCount), `textData` (the full JSON, kept separate so
 the library list stays light), `wordStats`, `vocab`, `readingSessions` (with a snapshot of the counts it
-added so undo is exact) and `settings`. Status, weekly results and totals are derived, never stored.
+added so undo is exact), `quizAttempts`, `lookups` (every press-and-hold, never deleted),
+`vocabDismissals` (when a word was last removed from vocab) and `settings`.
+
+**Auto-add vocab.** Each lookup counts at most once per word per day. A word's priority score is
+DecaySum × ContextBonus × HSKWeight. DecaySum adds up `2^-(days/half-life)` over the distinct days it
+was looked up. ContextBonus is `1 + 0.25 × (distinct texts − 1)`, capped at 5 texts. HSKWeight runs
+from 1.8 for HSK 1–2 down to 0.5 for words not in HSK. When a lookup brings the score to the threshold
+(default 2.5), the word is added to vocab and marked Auto. After you remove a word, only later lookups
+count. The constants are in `src/core/priority.ts`; the threshold and half-life can also be set in
+Settings. Status, weekly results and totals are derived, never stored.
 Dates are local `YYYY-MM-DD`; weeks run Monday–Sunday.
 
 ## Backup

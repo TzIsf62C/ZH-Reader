@@ -166,6 +166,29 @@ export interface VocabEntry extends DefProvenance {
   hsk: HskLevel
   savedAt: number
   note: string
+  /** Set when the app added the word because it was looked up often (ms since epoch). */
+  autoAddedAt?: number
+}
+
+/** One press-and-hold lookup of a word. Kept forever; scoring dedupes by date. */
+export interface LookupEvent {
+  id?: number
+  /** Canonical simplified key. */
+  key: string
+  textId: string
+  /** Local calendar date, YYYY-MM-DD: the reading session the lookup belongs to. */
+  date: string
+  /** ms since epoch. */
+  createdAt: number
+  hsk: HskLevel
+  /** The sentence the word was looked up in, as plain text. */
+  sentence?: string
+}
+
+/** The last time a word was removed from vocab; earlier lookups no longer count toward auto-add. */
+export interface VocabDismissal {
+  key: string
+  dismissedAt: number
 }
 
 export interface ReadingSession {
@@ -212,4 +235,8 @@ export interface Settings {
   scriptDisplay: 'simp' | 'trad'
   lastExportAt: number | null
   exportReminderDays: number
+  /** A word is auto-added to vocab once its lookup priority score reaches this. */
+  priorityThreshold: number
+  /** Days for a lookup's weight in the priority score to halve. */
+  priorityHalfLifeDays: number
 }

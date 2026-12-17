@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useMemo, useState } from 'react'
 import { SOURCE_LABELS, UNAVAILABLE, sourceDetail } from '../core/definition.ts'
+import { priorityConfig, scoreAll } from '../core/priority.ts'
 import { wordStatus } from '../core/stats.ts'
 import type { VocabEntry } from '../core/types.ts'
 import { db, updateSettings } from '../db/db.ts'
@@ -33,12 +34,19 @@ export default function Vocab() {
   const settings = useSettings()
   const entries = useLiveQuery(() => db.vocab.toArray(), [])
   const stats = useLiveQuery(() => db.wordStats.toArray(), [])
+  const lookups = useLiveQuery(() => db.lookups.toArray(), [])
+  // Scores decay by the day; the time the page opened is precise enough.
+  const [now] = useState(() => new Date())
   const [hsk, setHsk] = useState<HskFilter>('all')
   const [status, setStatus] = useState<StatusFilter>('all')
   const [sort, setSort] = useState<VocabSort>('date')
   const [toRemove, setToRemove] = useState<VocabEntry | null>(null)
 
   const reads = useMemo(() => new Map((stats ?? []).map((s) => [s.key, s.timesRead])), [stats])
+  const scores = useMemo(
+    () => scoreAll(lookups ?? [], now, priorityConfig(settings)),
+    [lookups, now, settings],
+  )
   const visible = useMemo(
     () =>
       filterAndSortVocab(entries ?? [], reads, {
@@ -47,8 +55,8 @@ export default function Vocab() {
         sort,
         threshold: settings.learnedThreshold,
         script: settings.scriptDisplay,
-      }),
-    [entries, reads, hsk, status, sort, settings.learnedThreshold, settings.scriptDisplay],
+      }, scores),
+    [entries, reads, scores, hsk, status, sort, settings.learnedThreshold, settings.scriptDisplay],
   )
 
   return (
@@ -69,11 +77,13 @@ export default function Vocab() {
           <option value="all">New &amp; Learned</option>
           <option value="new">New</option>
           <option value="learned">Learned</option>
+          <option value="priority">Priority only</option>
         </select>
         <select value={sort} onChange={(e) => setSort(e.target.value as VocabSort)} aria-label="Sort by">
           <option value="date">Date saved</option>
           <option value="reads">Read count</option>
           <option value="alpha">Alphabetical</option>
+          <option value="priority">Priority</option>
         </select>
         <div className="seg" role="group" aria-label="Script">
           <button aria-pressed={settings.scriptDisplay === 'simp'} onClick={() => void updateSettings({ scriptDisplay: 'simp' })}>
@@ -89,12 +99,16 @@ export default function Vocab() {
         {entries ? `${visible.length} of ${entries.length} words` : ''}
       </p>
       {entries && entries.length === 0 && (
-        <p className="muted">No saved words yet. Hold a word while reading and tap “Add to vocab”.</p>
+        <p className="muted">
+          No saved words yet. Hold a word while reading and tap “Add to vocab”. Words you keep looking up are
+          added automatically.
+        </p>
       )}
 
       {visible.map((e) => {
         const times = reads.get(e.key) ?? 0
         const st = wordStatus(times, settings.learnedThreshold)
+        const score = scores.get(e.key)
         return (
           <div className="card" key={e.key} data-testid="vocab-item">
             <div className="row">
@@ -104,6 +118,16 @@ export default function Vocab() {
               <Pinyin py={e.py} />
               <span className="badge hsk">{hskLabel(e.hsk)}</span>
               <span className="badge">{st === 'learned' ? 'Learned' : 'New'}</span>
+              {e.autoAddedAt !== undefined && (
+                <span className="badge" data-testid="vocab-auto" title="Added automatically because you kept looking it up">
+                  Auto
+                </span>
+              )}
+              {score?.isHighValue && (
+                <span className="badge priority" data-testid="vocab-priority" title={`Priority score ${score.priorityScore.toFixed(2)}`}>
+                  Priority
+                </span>
+              )}
               {e.defSource && (
                 <span className={`badge source ${e.defSource}`} data-testid="vocab-source">
                   {SOURCE_LABELS[e.defSource]}
@@ -113,7 +137,7 @@ export default function Vocab() {
             <div>{e.def && e.def !== UNAVAILABLE ? e.def : <span className="muted">No definition found</span>}</div>
             <SourceDetail detail={sourceDetail(e)} />
             <div className="muted">
-              Read {times}× · saved {new Date(e.savedAt).toLocaleDateString()}
+              {score ? `Looked up ${score.lifetimeLookupCount}× · ` : ''}Read {times}× · saved {new Date(e.savedAt).toLocaleDateString()}
             </div>
             <div className="row">
               <input
@@ -151,7 +175,8 @@ export default function Vocab() {
             </>
           }
         >
-          <p>Remove “{toRemove.simp}” from your vocab list? Its read count is not affected.</p>
+          <p>Remove “{toRemove.simp}” from your vocab list? Its read count is not affected. It won’t be added back
+            automatically unless you keep looking it up.</p>
         </Modal>
       )}
     </div>

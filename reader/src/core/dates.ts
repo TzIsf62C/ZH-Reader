@@ -10,6 +10,13 @@ function parts(date: string): [number, number, number] {
   return [y, m, d]
 }
 
+/** Whole calendar days from a to b (negative when b is earlier). */
+export function daysBetween(a: string, b: string): number {
+  const [ya, ma, da] = parts(a)
+  const [yb, mb, db] = parts(b)
+  return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / 86_400_000)
+}
+
 export function addDays(date: string, days: number): string {
   const [y, m, d] = parts(date)
   const t = new Date(Date.UTC(y, m - 1, d + days))

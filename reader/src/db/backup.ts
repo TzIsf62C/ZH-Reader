@@ -16,7 +16,7 @@ export interface Backup {
 
 /** Builds a full backup; the settings snapshot carries the export time. */
 export async function buildBackup(now: number = Date.now(), database: ReaderDB = db): Promise<Backup> {
-  const [texts, textData, wordStats, vocab, readingSessions, quizAttempts, settings] = await Promise.all([
+  const [texts, textData, wordStats, vocab, readingSessions, quizAttempts, settings, lookups, vocabDismissals] = await Promise.all([
     database.texts.toArray(),
     database.textData.toArray(),
     database.wordStats.toArray(),
@@ -24,6 +24,8 @@ export async function buildBackup(now: number = Date.now(), database: ReaderDB =
     database.readingSessions.toArray(),
     database.quizAttempts.toArray(),
     database.settings.toArray(),
+    database.lookups.toArray(),
+    database.vocabDismissals.toArray(),
   ])
   const main = settings.find((s) => s.id === 'main') ?? defaultSettings()
   return {
@@ -38,6 +40,8 @@ export async function buildBackup(now: number = Date.now(), database: ReaderDB =
       readingSessions,
       quizAttempts,
       settings: [{ ...main, lastExportAt: now }],
+      lookups,
+      vocabDismissals,
     },
   }
 }
@@ -82,7 +86,36 @@ export function checkBackup(raw: unknown): BackupCheck {
     return { ok: false, error: 'The backup has malformed quiz attempts.' }
   }
   t.quizAttempts = (t.quizAttempts ?? []).filter(quizAttemptOk)
+  // Lookups and vocab removals came later still: optional, and malformed rows are dropped.
+  for (const name of ['lookups', 'vocabDismissals'] as const) {
+    if (t[name] !== undefined && !Array.isArray(t[name])) {
+      return { ok: false, error: `The backup has malformed ${name === 'lookups' ? 'lookups' : 'vocab removals'}.` }
+    }
+  }
+  t.lookups = (t.lookups ?? []).filter(lookupOk)
+  t.vocabDismissals = (t.vocabDismissals ?? []).filter(dismissalOk)
   return { ok: true, backup: b as Backup }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+function lookupOk(row: unknown): boolean {
+  return (
+    isObj(row) &&
+    typeof row.key === 'string' &&
+    row.key !== '' &&
+    typeof row.textId === 'string' &&
+    typeof row.date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
+    isFiniteNum(row.createdAt) &&
+    (row.hsk === null || typeof row.hsk === 'string') &&
+    (row.sentence === undefined || typeof row.sentence === 'string')
+  )
+}
+
+function dismissalOk(row: unknown): boolean {
+  return isObj(row) && typeof row.key === 'string' && row.key !== '' && isFiniteNum(row.dismissedAt)
 }
 
 /** Backups made before tags and levels were stored get them filled in on restore. */
@@ -108,6 +141,8 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
       database.readingSessions,
       database.quizAttempts,
       database.settings,
+      database.lookups,
+      database.vocabDismissals,
     ],
     async () => {
       await Promise.all([
@@ -118,6 +153,8 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
         database.readingSessions.clear(),
         database.quizAttempts.clear(),
         database.settings.clear(),
+        database.lookups.clear(),
+        database.vocabDismissals.clear(),
       ])
       await database.texts.bulkPut(withLevelsAndTags(t.texts as TextMeta[], t.textData as TextData[]))
       await database.textData.bulkPut(t.textData as never[])
@@ -125,6 +162,8 @@ export async function restoreBackup(backup: Backup, database: ReaderDB = db): Pr
       await database.vocab.bulkPut(t.vocab as never[])
       await database.readingSessions.bulkPut(t.readingSessions as never[])
       await database.quizAttempts.bulkPut((t.quizAttempts ?? []) as never[])
+      await database.lookups.bulkPut((t.lookups ?? []) as never[])
+      await database.vocabDismissals.bulkPut((t.vocabDismissals ?? []) as never[])
       const settings = (t.settings as { id?: string }[])[0] ?? {}
       await database.settings.put({ ...defaultSettings(), ...settings, id: 'main' })
     },

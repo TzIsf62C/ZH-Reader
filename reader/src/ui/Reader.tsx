@@ -13,6 +13,8 @@ import { FONT_STACKS } from '../core/themes.ts'
 import { flatten } from '../core/tokens.ts'
 import type { TextFile, Token } from '../core/types.ts'
 import { db } from '../db/db.ts'
+import { recordLookup } from '../db/lookups.ts'
+import { vocabSourceFor } from '../db/vocab.ts'
 import { DisplaySettings } from './DisplaySettings.tsx'
 import { EndActions, EndCard } from './EndCard.tsx'
 import { useSettings } from './hooks.ts'
@@ -332,6 +334,21 @@ function ReaderView({
     return flat.tokens[ti]?.p ? -1 : ti
   }
 
+  // Every hold on a word is a lookup; enough of them auto-add the word to vocab.
+  const logLookup = (ti: number) => {
+    const token = flat.tokens[ti]
+    const entry = token?.k ? data.words[token.k] : undefined
+    if (!token?.k || !entry) return
+    const sentence = flat.sentences[flat.tokenSentence[ti]]
+    void recordLookup({
+      key: token.k,
+      textId,
+      hsk: entry.hsk,
+      sentence: sentence && flat.tokens.slice(sentence.first, sentence.last + 1).map((t) => t.t).join(''),
+      vocab: vocabSourceFor(token.k, token, entry),
+    })
+  }
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement
     if (!e.currentTarget.contains(target)) return // events bubbling from portalled dialogs
@@ -356,6 +373,7 @@ function ReaderView({
         navigator.vibrate?.(8)
         setHeld(s.ti)
         selectSentence(flat.tokenSentence[s.ti])
+        logLookup(s.ti)
       }, HOLD_MS)
     }
   }

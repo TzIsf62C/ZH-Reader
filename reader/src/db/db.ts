@@ -1,11 +1,14 @@
 import Dexie, { type EntityTable } from 'dexie'
 import { textLevel } from '../core/stats.ts'
+import { PRIORITY_CONFIG } from '../core/priority.ts'
 import type {
+  LookupEvent,
   QuizAttempt,
   ReadingSession,
   Settings,
   TextData,
   TextMeta,
+  VocabDismissal,
   VocabEntry,
   WordStat,
 } from '../core/types.ts'
@@ -18,6 +21,8 @@ export type ReaderDB = Dexie & {
   readingSessions: EntityTable<ReadingSession, 'id'>
   quizAttempts: EntityTable<QuizAttempt, 'id'>
   settings: EntityTable<Settings, 'id'>
+  lookups: EntityTable<LookupEvent, 'id'>
+  vocabDismissals: EntityTable<VocabDismissal, 'key'>
 }
 
 export function createDb(name = 'zh-reader'): ReaderDB {
@@ -50,6 +55,11 @@ export function createDb(name = 'zh-reader'): ReaderDB {
           meta.level ??= textLevel(quizLevels.get(meta.textId), meta.hskCoverage)
         })
     })
+  // Version 4 records word lookups (never deleted) and vocab removals, for auto-add.
+  db.version(4).stores({
+    lookups: '++id, key, date, textId',
+    vocabDismissals: 'key',
+  })
   return db
 }
 
@@ -66,6 +76,8 @@ export function defaultSettings(): Settings {
     scriptDisplay: 'simp',
     lastExportAt: null,
     exportReminderDays: 14,
+    priorityThreshold: PRIORITY_CONFIG.HIGH_VALUE_THRESHOLD,
+    priorityHalfLifeDays: PRIORITY_CONFIG.HALF_LIFE_DAYS,
   }
 }
 
@@ -79,6 +91,8 @@ export const TEXT_TABLES = [
   'readingSessions',
   'quizAttempts',
   'settings',
+  'lookups',
+  'vocabDismissals',
 ] as const
 
 /** Read-only (safe inside live queries); missing values fall back to defaults. */

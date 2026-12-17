@@ -1,10 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
-import { SOURCE_LABELS, describeDefinition, vocabProvenance } from '../core/definition.ts'
+import { SOURCE_LABELS, describeDefinition } from '../core/definition.ts'
 import { wordStatus } from '../core/stats.ts'
 import type { Token, WordEntry } from '../core/types.ts'
 import { db } from '../db/db.ts'
-import { addVocab } from '../db/vocab.ts'
+import { addVocab, vocabSourceFor } from '../db/vocab.ts'
 import { hskLabel, useSettings } from './hooks.ts'
 import { Pinyin } from './Pinyin.tsx'
 import { SourceDetail } from './SourceDetail.tsx'
@@ -89,13 +89,7 @@ export function InfoPanel({
             disabled={!!saved}
             onClick={(e) => {
               e.stopPropagation()
-              void addVocab({
-                key,
-                entry,
-                py: token.py,
-                def: view.def ?? undefined,
-                provenance: vocabProvenance(view, token, entry),
-              })
+              void addVocab(vocabSourceFor(key, token, entry))
             }}
           >
             {saved ? 'In vocab ✓' : 'Add to vocab'}

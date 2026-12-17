@@ -205,6 +205,14 @@ input[type='number'] {
   font-weight: 700;
 }
 
+/* A word looked up often enough to be a high-value review word. */
+.badge.priority {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+}
+
 /* Definition source: plain for dictionary, dashed for Claude's contextual glosses,
    accent outline for the user's glossary, muted for unknown words. */
 .badge.source.contextual {
