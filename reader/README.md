@@ -60,6 +60,7 @@ to the home screen and export regularly (a reminder appears after the configured
 
 Any static HTTPS host works (`dist/` after `npm run build`). The app uses a hash router and relative
 URLs, so it can live under a sub-path. A restrictive Content-Security-Policy (`connect-src 'self'`) is set
-in `index.html`. On iOS: open in Safari → Share → *Add to Home Screen*.
+in `index.html`. Pushes to `main` that touch `reader/` are deployed to GitHub Pages by
+`.github/workflows/deploy-pages.yml` (Settings → Pages → Source: *GitHub Actions*). On iOS: open in Safari → Share → *Add to Home Screen*.
 
 Check the licences of the vocabulary and dictionary data before sharing the app or its output.
